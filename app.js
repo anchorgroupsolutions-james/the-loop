@@ -65,7 +65,11 @@ function loginView(err = '') {
    <label class="f" for="u">Username</label><input id="u" autocomplete="username" autocapitalize="none" required>
    <label class="f" for="p">Password or PIN</label><input id="p" type="password" autocomplete="current-password" required>
    <p class="err">${esc(err)}</p><button class="btn acc" style="width:100%">Sign in</button>
-   <p class="muted">Forgotten it? Ask Dad to reset it.</p></form>`;
+   <p class="muted">Forgotten it? Ask a parent in your family to reset it.</p>
+   <hr style="border:0;border-top:2px solid var(--line);margin:22px 0">
+   <p class="muted">New to The Loop and setting it up for your own family?</p>
+   <button type="button" class="btn ghost" style="width:100%" id="newFam">Start a new family</button></form>`;
+  $('#newFam').onclick = () => setupView('', true);
   $('#loginF').onsubmit = async (e) => {
     e.preventDefault();
     const u = $('#u').value.trim().toLowerCase();
@@ -73,22 +77,25 @@ function loginView(err = '') {
     error ? loginView('That username or password didn\'t work.') : boot();
   };
 }
-function setupView(err = '') {
-  app.innerHTML = `<div class="hero"><h1>Set up The Loop</h1><p>First time here. Create your family and your own parent login.</p></div>
+function setupView(err = '', needCode = false) {
+  app.innerHTML = `<div class="hero"><h1>Set up The Loop</h1><p>Create your family and your own parent login.</p></div>
   <form class="login" id="setF">
+   ${needCode ? `<label class="f" for="code">Family code</label><input id="code" autocapitalize="characters" placeholder="From the person who invited you" required>` : ''}
    <label class="f" for="fam">Family name</label><input id="fam" placeholder="e.g. The Loop family" required>
    <label class="f" for="nm">What the family calls you</label><input id="nm" placeholder="e.g. Dad" required>
    <label class="f" for="u">Your username</label><input id="u" autocapitalize="none" placeholder="e.g. james" required>
    <label class="f" for="p">Your password (6+ characters)</label><input id="p" type="password" autocomplete="new-password" minlength="6" required>
-   <p class="err">${esc(err)}</p><button class="btn acc" style="width:100%">Create family</button></form>`;
+   <p class="err">${esc(err)}</p><button class="btn acc" style="width:100%">Create family</button>
+   ${needCode ? `<button type="button" class="btn ghost" style="width:100%;margin-top:8px" id="back">Back to sign in</button>` : ''}</form>`;
+  if (needCode) $('#back').onclick = () => loginView();
   $('#setF').onsubmit = async (e) => {
     e.preventDefault();
     const u = $('#u').value.trim().toLowerCase(), p = $('#p').value;
     try {
-      await fn('setup', { familyName: $('#fam').value, name: $('#nm').value, username: u, password: p });
+      await fn('setup', { familyName: $('#fam').value, name: $('#nm').value, username: u, password: p, code: needCode ? $('#code').value : '' });
       await sb.auth.signInWithPassword({ email: `${u}@${DOMAIN}`, password: p });
       boot();
-    } catch (er) { setupView(er.message); }
+    } catch (er) { setupView(er.message, needCode); }
   };
 }
 
