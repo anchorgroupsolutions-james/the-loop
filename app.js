@@ -1,0 +1,392 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.4';
+
+const SB_URL = 'https://ljcztrdbjiuiaosqrjfz.supabase.co';
+const SB_KEY = 'sb_publishable_08X_tUd_g_ET7tJS2z-dPA_FwUih44h';
+const DOMAIN = 'family.theloop.app';
+const sb = createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+
+const DAY = 864e5;
+const TOPICS = ['Football','Outdoors','Cooking','Making & fixing','Art & drawing','Music','Gaming','Animals','Money & business','Science','Reading & stories','Helping others','Film & video','Fashion & beauty','History','Gardening','Dance','Travel','Coding & AI'];
+const LV = { comfy: 'Comfy', stretch: 'Stretch', brave: 'Brave' };
+const KIND = { problem: 'I need help', idea: 'Idea', win: 'A win!', whatif: 'What if…' };
+const ROLE = { parent: 'Parent', adult: 'Adult', child: 'Child', grandparent: 'Grandparent' };
+const I = {
+  home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
+  spark: '<path d="M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4z"/>',
+  chat: '<path d="M4 4h16v12H8l-4 4z"/>',
+  inbox: '<path d="M3 13l3-8h12l3 8v6H3zM3 13h5l1 3h6l1-3h5"/>',
+  wall: '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>',
+  build: '<path d="M14 6l4 4-9 9H5v-4zM16 4l4 4"/>',
+  people: '<path d="M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 20c0-3 3-5 6-5s6 2 6 5M14 15c3 0 8 1 8 5"/>',
+  me: '<path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6"/>',
+  share: '<path d="M12 3v12M7 8l5-5 5 5M5 14v6h14v-6"/>',
+};
+const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">${I[n]}</svg>`;
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ago = (t) => { const d = (Date.now() - new Date(t)) / DAY; return d < 0.04 ? 'just now' : d < 1 ? Math.round(d * 24) + 'h ago' : Math.round(d) + 'd ago'; };
+const lvTag = (l) => `<span class="lv ${LV[l] ? l : 'comfy'}">${LV[l] || 'Comfy'}</span>`;
+const $ = (s) => document.querySelector(s);
+const app = $('#app');
+
+let S = { me: null, members: [], challenges: [], posts: [], replies: [], stories: [], projects: [], threads: [], flagged: [], drafts: [], tab: null, thread: null, chat: [], whatif: null, plan: null, viewChats: null, msg: '' };
+const M = (id) => S.members.find((m) => m.id === id) || { name: 'Someone' };
+const isParent = () => S.me?.role === 'parent';
+const little = () => S.me?.age && S.me.age <= 7;
+const ptsOf = (id) => S.challenges.filter((c) => c.to_member === id && c.status === 'done').reduce((a, c) => a + c.pts, 0);
+
+function toast(t) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.appendChild(d); setTimeout(() => d.remove(), 3200); }
+
+async function fn(action, payload = {}) {
+  const { data } = await sb.auth.getSession();
+  const h = { 'content-type': 'application/json', apikey: SB_KEY };
+  if (data.session) h.Authorization = 'Bearer ' + data.session.access_token;
+  const r = await fetch(`${SB_URL}/functions/v1/loop`, { method: 'POST', headers: h, body: JSON.stringify({ action, ...payload }) });
+  const j = await r.json().catch(() => ({ error: 'No answer from the server' }));
+  if (!r.ok || j.error) throw new Error(j.error || 'Something went wrong');
+  return j;
+}
+async function busy(btn, work) {
+  const old = btn?.textContent; if (btn) { btn.disabled = true; btn.textContent = 'Working…'; }
+  try { return await work(); } catch (e) { toast(e.message || String(e)); } finally { if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = old; } }
+}
+
+/* ---------- auth ---------- */
+async function start() {
+  const { data } = await sb.auth.getSession();
+  if (data.session) return boot();
+  let status = { needsSetup: false };
+  try { status = await fn('setup_status'); } catch {}
+  status.needsSetup ? setupView() : loginView();
+}
+function loginView(err = '') {
+  app.innerHTML = `<div class="hero"><h1>The Loop</h1><p>Our family's challenges, problems, wins and AI projects.</p></div>
+  <form class="login" id="loginF"><h2>Sign in</h2>
+   <label class="f" for="u">Username</label><input id="u" autocomplete="username" autocapitalize="none" required>
+   <label class="f" for="p">Password or PIN</label><input id="p" type="password" autocomplete="current-password" required>
+   <p class="err">${esc(err)}</p><button class="btn acc" style="width:100%">Sign in</button>
+   <p class="muted">Forgotten it? Ask Dad to reset it.</p></form>`;
+  $('#loginF').onsubmit = async (e) => {
+    e.preventDefault();
+    const u = $('#u').value.trim().toLowerCase();
+    const { error } = await sb.auth.signInWithPassword({ email: `${u}@${DOMAIN}`, password: $('#p').value });
+    error ? loginView('That username or password didn\'t work.') : boot();
+  };
+}
+function setupView(err = '') {
+  app.innerHTML = `<div class="hero"><h1>Set up The Loop</h1><p>First time here. Create your family and your own parent login.</p></div>
+  <form class="login" id="setF">
+   <label class="f" for="fam">Family name</label><input id="fam" placeholder="e.g. The Loop family" required>
+   <label class="f" for="nm">What the family calls you</label><input id="nm" placeholder="e.g. Dad" required>
+   <label class="f" for="u">Your username</label><input id="u" autocapitalize="none" placeholder="e.g. james" required>
+   <label class="f" for="p">Your password (6+ characters)</label><input id="p" type="password" autocomplete="new-password" minlength="6" required>
+   <p class="err">${esc(err)}</p><button class="btn acc" style="width:100%">Create family</button></form>`;
+  $('#setF').onsubmit = async (e) => {
+    e.preventDefault();
+    const u = $('#u').value.trim().toLowerCase(), p = $('#p').value;
+    try {
+      await fn('setup', { familyName: $('#fam').value, name: $('#nm').value, username: u, password: p });
+      await sb.auth.signInWithPassword({ email: `${u}@${DOMAIN}`, password: p });
+      boot();
+    } catch (er) { setupView(er.message); }
+  };
+}
+
+/* ---------- data ---------- */
+async function load() {
+  const uid = (await sb.auth.getUser()).data.user?.id;
+  const [mem, ch, po, re, st, pr] = await Promise.all([
+    sb.from('members').select('*').order('created_at'),
+    sb.from('challenges').select('*').order('created_at', { ascending: false }).limit(400),
+    sb.from('posts').select('*').order('created_at', { ascending: false }).limit(200),
+    sb.from('replies').select('*').order('created_at'),
+    sb.from('stories').select('*').order('created_at', { ascending: false }).limit(100),
+    sb.from('projects').select('*').order('created_at', { ascending: false }).limit(50),
+  ]);
+  S.members = mem.data || []; S.me = S.members.find((m) => m.id === uid) || null;
+  S.challenges = ch.data || []; S.posts = po.data || []; S.replies = re.data || []; S.stories = st.data || []; S.projects = pr.data || [];
+  if (S.me && isParent()) {
+    const since = new Date(Date.now() - 14 * DAY).toISOString();
+    const fl = await sb.from('ai_messages').select('*').eq('flagged', true).gte('created_at', since).order('created_at', { ascending: false });
+    S.flagged = (fl.data || []).filter((x) => x.member_id !== S.me.id);
+  }
+}
+async function boot() {
+  try { await load(); } catch (e) { return loginView('Couldn\'t load your family. Check your signal and try again.'); }
+  if (!S.me) { await sb.auth.signOut(); return loginView('This login isn\'t linked to a family.'); }
+  sb.from('members').update({ last_seen: new Date().toISOString() }).eq('id', S.me.id).then(() => {});
+  S.tab = S.tab || (isParent() ? 'digest' : 'today');
+  render();
+}
+async function refresh() { await load(); render(); }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me) refresh().catch(() => {}); });
+
+/* ---------- shell ---------- */
+function tabs() {
+  return isParent()
+    ? [['digest', 'Digest', 'home'], ['coach', 'Coach', 'spark'], ['inbox', 'Inbox', 'inbox'], ['ai', 'Ask AI', 'chat'], ['build', 'Projects', 'build'], ['wall', 'Wall', 'wall'], ['family', 'Family', 'people'], ['me', 'Me', 'me']]
+    : [['today', 'Today', 'home'], ['ai', 'Ask AI', 'chat'], ['share', 'Share', 'share'], ['wall', 'Wall', 'wall'], ['me', 'Me', 'me']];
+}
+function render() {
+  const t = tabs(), cur = t.find((x) => x[0] === S.tab) ? S.tab : t[0][0]; S.tab = cur;
+  const views = { digest: vDigest, coach: vCoach, inbox: vInbox, ai: vAI, build: vBuild, wall: vWall, family: vFamily, me: vMe, today: vToday, share: vShare };
+  app.innerHTML = `<header class="top"><div class="row"><div><h1>The Loop</h1><small>Hi ${esc(S.me.name)} · ${ptsOf(S.me.id)} pts</small></div></div></header>
+   <main class="wrap ${little() ? 'big' : ''}">${views[cur]()}</main>
+   <nav class="tabs">${t.map(([id, lab, ic]) => `<button data-tab="${id}" ${id === cur ? 'aria-current="page"' : ''}>${icon(ic)}${lab}</button>`).join('')}</nav>`;
+  if (cur === 'ai') { const c = $('#chatEnd'); c && c.scrollIntoView({ block: 'end' }); }
+}
+
+/* ---------- shared bits ---------- */
+function challengeCard(c, mine) {
+  return `<div class="item ${c.status}"><div class="row between"><h3>${esc(c.title)}</h3><span class="row">${lvTag(c.level)}<span class="pts">${c.pts} pts</span></span></div>
+   <div class="muted">${mine ? 'From ' + esc(c.from_label) : 'For ' + esc(M(c.to_member).name)} · ${ago(c.created_at)}</div>
+   ${c.why && !mine ? `<div class="muted">${esc(c.why)}</div>` : ''}
+   ${c.status === 'done' ? `<p style="margin:6px 0 0">✓ Done${c.note ? ' — ' + esc(c.note) : ''}</p>` :
+     mine ? `${little() ? '' : `<input data-note="${c.id}" placeholder="How did it go? (optional)" style="margin-top:8px">`}<div class="row" style="margin-top:8px"><button class="btn acc" data-act="done" data-id="${c.id}">${little() ? 'I did it!' : 'Mark done'}</button></div>`
+       : isParent() ? `<div class="row" style="margin-top:6px"><button class="btn ghost sm" data-act="delch" data-id="${c.id}">Remove</button></div>` : ''}</div>`;
+}
+function postCard(p, { replyBox = false } = {}) {
+  const rs = S.replies.filter((r) => r.post_id === p.id);
+  return `<div class="item"><div class="row between"><span><b>${esc(M(p.from_member).name)}</b> <span class="tag ${p.kind}">${KIND[p.kind]}</span></span><span class="muted">${p.share === 'private' ? 'Just for me' : p.share === 'family' ? 'Whole family' : 'Parents'} · ${ago(p.created_at)}</span></div>
+   <p style="margin:6px 0;white-space:pre-wrap">${esc(p.text)}</p>
+   ${rs.map((r) => `<div class="reply"><b>${esc(M(r.author).name)}${r.with_ai ? ' + AI' : ''}:</b> ${esc(r.text)}</div>`).join('')}
+   ${replyBox ? `<textarea data-rt="${p.id}" placeholder="Reply…" style="min-height:60px;margin-top:8px"></textarea>
+   <div class="row" style="margin-top:6px"><button class="btn" data-act="reply" data-id="${p.id}">Send reply</button>${isParent() ? `<button class="btn ghost" data-act="draft" data-id="${p.id}">Draft with AI</button>` : ''}</div>` : ''}</div>`;
+}
+function storyCard(s) {
+  const steps = Array.isArray(s.steps) ? s.steps : [];
+  return `<div class="item"><div class="row between"><h3>${esc(s.title)}</h3><span class="muted">${esc(M(s.member_id).name)} · ${ago(s.created_at)}</span></div>
+   <p class="muted" style="margin:4px 0 0">How we did it</p>
+   <ol class="steps">${steps.map((x) => `<li><b>${esc(x.step)}</b>${x.detail ? ' — ' + esc(x.detail) : ''}</li>`).join('')}</ol>
+   ${s.result ? `<p style="margin:8px 0 0"><b>Result:</b> ${esc(s.result)}</p>` : ''}
+   ${s.member_id === S.me.id || isParent() ? `<div class="row" style="margin-top:6px"><button class="btn ghost sm" data-act="delstory" data-id="${s.id}">Remove</button></div>` : ''}</div>`;
+}
+function projectCard(p) {
+  const roles = Array.isArray(p.roles) ? p.roles : [];
+  return `<div class="item"><div class="row between"><h3>${esc(p.title)}</h3><span class="tag">${esc(p.status)}</span></div>
+   ${p.goal ? `<p style="margin:6px 0">${esc(p.goal)}</p>` : ''}
+   <div class="list">${roles.map((r, i) => `<label class="row" style="align-items:flex-start;gap:10px"><input type="checkbox" data-act="role" data-id="${p.id}" data-i="${i}" ${r.done ? 'checked' : ''} style="width:22px;height:22px;flex:none;margin-top:3px"><span><b>${esc(M(r.member).name)}:</b> ${esc(r.role)}</span></label>`).join('')}</div>
+   ${isParent() ? `<div class="row" style="margin-top:8px">${['planning', 'doing', 'done'].map((s) => `<button class="btn ${p.status === s ? '' : 'ghost'} sm" data-act="pstatus" data-id="${p.id}" data-s="${s}">${s}</button>`).join('')}<button class="btn ghost sm" data-act="delproj" data-id="${p.id}">Delete</button></div>` : ''}</div>`;
+}
+const memberOptions = (sel) => S.members.filter((m) => m.id !== S.me.id).map((m) => `<option value="${m.id}" ${m.id === sel ? 'selected' : ''}>${esc(m.name)}</option>`).join('');
+
+/* ---------- parent views ---------- */
+function digestItems() {
+  const out = [], wk = Date.now() - 7 * DAY;
+  const flaggedBy = [...new Set(S.flagged.map((f) => f.member_id))];
+  flaggedBy.forEach((id) => out.push(`<span class="err">Check in:</span> something in <b>${esc(M(id).name)}</b>'s AI chat may need a grown-up. <button class="btn ghost sm" data-act="viewchats" data-id="${id}">See chat</button>`));
+  S.posts.filter((p) => p.kind === 'problem' && p.from_member !== S.me.id && !S.replies.some((r) => r.post_id === p.id)).forEach((p) => out.push(`<span class="err">Needs you:</span> <b>${esc(M(p.from_member).name)}</b> — “${esc(p.text.slice(0, 120))}”`));
+  S.challenges.filter((c) => c.status === 'done' && new Date(c.done_at) > wk).forEach((c) => out.push(`✓ <b>${esc(M(c.to_member).name)}</b> finished “${esc(c.title)}”${c.note ? ' — ' + esc(c.note) : ''}`));
+  S.posts.filter((p) => p.kind === 'win' && p.from_member !== S.me.id && !S.replies.some((r) => r.post_id === p.id)).forEach((p) => out.push(`★ <b>${esc(M(p.from_member).name)}</b> shared a win: “${esc(p.text.slice(0, 80))}”`));
+  S.stories.filter((s) => new Date(s.created_at) > wk && s.member_id !== S.me.id).forEach((s) => out.push(`✎ <b>${esc(M(s.member_id).name)}</b> posted “How we did it”: ${esc(s.title)}`));
+  S.members.filter((m) => m.id !== S.me.id && Date.now() - new Date(m.last_seen) > 4 * DAY).forEach((m) => out.push(`… <b>${esc(m.name)}</b> hasn't opened The Loop for ${Math.round((Date.now() - new Date(m.last_seen)) / DAY)} days`));
+  return out;
+}
+function vDigest() {
+  const fam = S.members.filter((m) => m.id !== S.me.id), max = Math.max(40, ...fam.map((m) => ptsOf(m.id)));
+  const items = digestItems();
+  return `<div class="box"><h2>Your digest</h2>${items.length ? `<ul>${items.map((x) => `<li style="margin:6px 0">${x}</li>`).join('')}</ul>` : `<p>${fam.length ? 'All quiet. Nothing needs you right now.' : 'Add your family in the Family tab to get started.'}</p>`}
+   <div class="row"><button class="btn ghost" data-act="starters">Give me conversation starters</button></div><div id="startOut"></div></div>
+   ${fam.length ? `<div class="box"><h2>Points board</h2>${fam.map((m) => `<div class="bar"><span>${esc(m.name)}</span><div class="track"><div class="fill" style="width:${(ptsOf(m.id) / max) * 100}%"></div></div><span class="pts">${ptsOf(m.id)}</span></div>`).join('')}</div>` : ''}
+   <div class="box"><h2>Open challenges</h2><div class="list">${S.challenges.filter((c) => c.status === 'open').slice(0, 30).map((c) => challengeCard(c, false)).join('') || '<p class="muted">None open. Try the Coach tab.</p>'}</div></div>`;
+}
+function vCoach() {
+  return `<div class="box"><h2>Tell the coach</h2>
+   <p class="muted">Say what's on your mind about the family. The AI suggests challenges sized to each person's age and interests. Nothing goes out until you send it.</p>
+   <textarea id="coachIn" placeholder="e.g. The boys are on the Xbox all weekend. I want them outdoors, and Jaanai learning to handle money."></textarea>
+   <div class="row" style="margin-top:8px"><button class="btn acc" data-act="coach">Suggest challenges</button><button class="btn" data-act="stretch">Stretch everyone</button></div>
+   <p class="muted" style="margin:8px 0 0">“Stretch everyone” needs no typing: it uses what each person loves, what they're curious about and what they've been finishing, then nudges them one step further.</p>
+   <div class="list">${S.drafts.map((d, i) => `<div class="item"><div class="row between"><b>${esc(M(d.to).name)}</b><span class="row">${lvTag(d.level)}<span class="pts">${d.pts} pts</span></span></div>
+     <input data-dt="${i}" value="${esc(d.title)}" aria-label="Challenge" style="margin:6px 0"><div class="muted">${esc(d.why || '')}</div>
+     <div class="row" style="margin-top:6px"><button class="btn" data-act="senddraft" data-i="${i}">Send to ${esc(M(d.to).name)}</button><button class="btn ghost" data-act="bindraft" data-i="${i}">Bin it</button></div></div>`).join('')}
+   ${S.drafts.length > 1 ? `<button class="btn acc" data-act="sendall">Send all ${S.drafts.length}</button>` : ''}</div></div>
+   <div class="box"><h2>Set one yourself</h2>
+    <label class="f" for="mTo">For</label><select id="mTo">${memberOptions()}</select>
+    <label class="f" for="mTitle">Challenge</label><input id="mTitle" maxlength="200" placeholder="e.g. Cook breakfast for Nana on Saturday">
+    <div class="row" style="margin-top:8px"><select id="mLv" style="flex:1">${Object.keys(LV).map((k) => `<option value="${k}">${LV[k]}</option>`).join('')}</select><input id="mPts" type="number" min="5" max="100" value="20" style="flex:1" aria-label="Points"></div>
+    <button class="btn" style="margin-top:8px" data-act="manual">Send challenge</button></div>`;
+}
+function vInbox() {
+  const list = S.posts.filter((p) => p.from_member !== S.me.id);
+  return `<div class="box"><h2>Inbox</h2><p class="muted">Only what each person chose to share with parents or the family. Replies show as from you, or from you + AI.</p>
+   <div class="list">${list.map((p) => postCard(p, { replyBox: true })).join('') || '<p class="muted">Nothing shared yet.</p>'}</div></div>`;
+}
+function vBuild() {
+  const pl = S.plan;
+  return `<div class="box"><h2>Family build project</h2><p class="muted">A bigger project with a role for everyone, and AI as a teammate on each step.</p>
+   <textarea id="projIn" placeholder="e.g. Make and sell Christmas gift bags from clearance finds"></textarea>
+   <div class="row" style="margin-top:8px"><button class="btn acc" data-act="plan">Plan it with AI</button></div>
+   ${pl ? `<div class="item" style="margin-top:10px"><h3>${esc(pl.title)}</h3><p style="margin:6px 0">${esc(pl.goal)}</p><ul>${(pl.roles || []).map((r) => `<li><b>${esc(M(r.member).name)}:</b> ${esc(r.role)}</li>`).join('')}</ul>
+     <div class="row"><button class="btn" data-act="saveplan">Start this project</button><button class="btn ghost" data-act="binplan">Bin it</button></div></div>` : ''}</div>
+   <div class="box"><h2>Projects</h2><div class="list">${S.projects.map(projectCard).join('') || '<p class="muted">No projects yet.</p>'}</div></div>`;
+}
+function vFamily() {
+  const vc = S.viewChats;
+  return `<div class="box"><h2>Your family</h2><div class="list">${S.members.map((m) => `<div class="item"><div class="row between"><b>${esc(m.name)}</b><span class="muted">${ROLE[m.role]}${m.age ? ', ' + m.age : ''}</span></div>
+     <div class="muted">Username: ${esc(m.username)} · seen ${ago(m.last_seen)} · ${ptsOf(m.id)} pts</div>
+     ${m.id !== S.me.id ? `<div class="row" style="margin-top:6px"><button class="btn ghost sm" data-act="viewchats" data-id="${m.id}">AI chats</button><button class="btn ghost sm" data-act="resetpw" data-id="${m.id}">New PIN</button><button class="btn ghost sm" data-act="remove" data-id="${m.id}">Remove</button></div>` : ''}</div>`).join('')}</div></div>
+   ${vc ? `<div class="box"><div class="row between"><h2>${esc(M(vc.id).name)}'s AI chats</h2><button class="btn ghost sm" data-act="closechats">Close</button></div>
+     ${vc.threads.length ? vc.threads.map((t) => `<details class="item" ${vc.open === t.id ? 'open' : ''}><summary>${esc(t.title)} <span class="muted">· ${ago(t.created_at)}</span></summary><div class="chat">${(vc.msgs[t.id] || []).map((x) => `<div class="bubble ${x.role}" ${x.flagged ? 'style="outline:3px solid var(--acc)"' : ''}>${esc(x.content)}</div>`).join('')}</div></details>`).join('') : '<p class="muted">No AI chats yet.</p>'}</div>` : ''}
+   <div class="box"><h2>Add someone</h2><p class="muted">Pick a simple username and a PIN of 6+ characters, then tell them in person.</p>
+    <label class="f" for="aName">Name they go by</label><input id="aName" placeholder="e.g. Jaanai or Nana">
+    <label class="f" for="aUser">Username</label><input id="aUser" autocapitalize="none" placeholder="e.g. jaanai">
+    <label class="f" for="aPw">PIN or password</label><input id="aPw" placeholder="6+ characters">
+    <div class="row" style="margin-top:8px"><select id="aRole" style="flex:1">${Object.keys(ROLE).map((k) => `<option value="${k}" ${k === 'child' ? 'selected' : ''}>${ROLE[k]}</option>`).join('')}</select><input id="aAge" type="number" min="1" max="120" placeholder="Age" style="flex:1"></div>
+    <button class="btn acc" style="margin-top:10px" data-act="addmember">Add to family</button></div>`;
+}
+
+/* ---------- member views ---------- */
+function vToday() {
+  const mine = S.challenges.filter((c) => c.to_member === S.me.id);
+  const open = mine.filter((c) => c.status === 'open'), done = mine.filter((c) => c.status === 'done').slice(0, 10);
+  const projs = S.projects.filter((p) => p.status !== 'done' && (p.roles || []).some((r) => r.member === S.me.id));
+  return `<div class="box"><div class="row between"><h2>${little() ? 'Your jobs' : 'Your challenges'}</h2><span class="pts" style="font-size:22px">${ptsOf(S.me.id)} pts</span></div>
+   ${little() ? '<p class="muted">Ask a grown-up to help you tick them off.</p>' : ''}
+   <div class="list">${open.map((c) => challengeCard(c, true)).join('') || '<p class="muted">Nothing new right now. Got an idea? Post it in Share.</p>'}</div></div>
+   ${projs.length ? `<div class="box"><h2>Your projects</h2><div class="list">${projs.map(projectCard).join('')}</div></div>` : ''}
+   ${done.length ? `<div class="box"><h2>Done</h2><div class="list">${done.map((c) => challengeCard(c, true)).join('')}</div></div>` : ''}`;
+}
+function vShare() {
+  const mine = S.posts.filter((p) => p.from_member === S.me.id);
+  return `<div class="box"><h2>${little() ? 'Tell the family' : 'Post something'}</h2>
+   <div class="row" role="radiogroup" aria-label="Kind">${['problem', 'idea', 'win'].map((k, i) => `<label class="tag ${k}" style="padding:8px 12px;cursor:pointer"><input type="radio" name="kind" value="${k}" ${i === 0 ? 'checked' : ''} style="width:auto;margin-right:6px">${KIND[k]}</label>`).join('')}</div>
+   <textarea id="postIn" style="margin-top:10px" maxlength="2000" placeholder="What's going on?"></textarea>
+   <label class="f" for="shareSel">Who can see it</label>
+   <select id="shareSel"><option value="parents">Mum and Dad</option><option value="family">The whole family</option><option value="private">Just me (a note to myself)</option></select>
+   <div class="row" style="margin-top:8px"><button class="btn acc" data-act="post">Post</button></div></div>
+   <div class="box"><h2>Your posts</h2><div class="list">${mine.map((p) => postCard(p)).join('') || '<p class="muted">Nothing yet.</p>'}</div></div>`;
+}
+function vAI() {
+  const w = S.whatif;
+  return `${!isParent() ? `<p class="notice">Mum and Dad can see your AI chats. That's so they can help, not to spy.</p>` : ''}
+   <div class="box"><h2>What if…?</h2><p class="muted">Got a wild idea? See how it could actually happen.</p>
+    <textarea id="wiIn" placeholder="e.g. What if I started my own YouTube channel about football skills?"></textarea>
+    <div class="row" style="margin-top:8px"><button class="btn acc" data-act="whatif">Show me how</button></div>
+    ${w ? `<div class="item" style="margin-top:10px"><h3>${esc(w.title)}</h3><ol class="steps">${(w.steps || []).map((x) => `<li><b>${esc(x.title)}</b> — ${esc(x.how)}</li>`).join('')}</ol>
+      <p><b>Today:</b> ${esc(w.first_step)}</p><div class="row"><button class="btn" data-act="sharewi">Share with the family</button><button class="btn ghost" data-act="binwi">Clear</button></div></div>` : ''}</div>
+   <div class="box"><div class="row between"><h2>Ask AI</h2><button class="btn ghost sm" data-act="newchat">New chat</button></div>
+    ${S.threads.length && !S.thread ? `<div class="chips">${S.threads.slice(0, 8).map((t) => `<button class="chip" data-act="openthread" data-id="${t.id}">${esc(t.title.slice(0, 30))}</button>`).join('')}</div>` : ''}
+    <div class="chat">${S.chat.map((x) => `<div class="bubble ${x.role}">${esc(x.content)}</div>`).join('') || `<p class="muted">Ask for help with a problem, a plan, homework you're stuck on, or an idea. It'll help you work it out rather than doing it for you.</p>`}<span id="chatEnd"></span></div>
+    <textarea id="chatIn" placeholder="Type your question…" style="min-height:60px"></textarea>
+    <div class="row" style="margin-top:8px"><button class="btn acc" data-act="send">Send</button>${S.thread && S.chat.length >= 2 ? `<button class="btn ghost" data-act="story">Make a “How we did it” card</button>` : ''}</div></div>`;
+}
+function vWall() {
+  const fam = S.posts.filter((p) => p.share === 'family');
+  return `<div class="box"><div class="row between"><h2>How we did it</h2><button class="btn ghost sm" data-act="togglestory">Add one</button></div>
+   <p class="muted">The steps behind what we made, so everyone can see how it's done.</p>
+   <div id="storyForm" hidden><label class="f" for="stT">What did you make or solve?</label><input id="stT" maxlength="120">
+    <label class="f" for="stS">Steps (one per line)</label><textarea id="stS" placeholder="Asked AI to…&#10;Changed it so…&#10;Tested it on…"></textarea>
+    <label class="f" for="stR">Result</label><input id="stR" maxlength="1000"><button class="btn acc" style="margin-top:8px" data-act="savestory">Post to the wall</button></div>
+   <div class="list">${S.stories.map(storyCard).join('') || '<p class="muted">No cards yet. Finish an AI chat and tap “Make a How we did it card”.</p>'}</div></div>
+   <div class="box"><h2>Family projects</h2><div class="list">${S.projects.map(projectCard).join('') || '<p class="muted">None yet.</p>'}</div></div>
+   <div class="box"><h2>Shared with everyone</h2><div class="list">${fam.map((p) => postCard(p, { replyBox: true })).join('') || '<p class="muted">Nothing yet.</p>'}</div></div>`;
+}
+function vMe() {
+  const it = S.me.interests || {};
+  return `<div class="box"><h2>${little() ? 'Things I like' : 'What I\'m into'}</h2><p class="muted">Tap once: I love it. Tap again: I'd like to try it. Again to clear. Challenges are picked from these.</p>
+   <div class="chips">${TOPICS.map((k) => { const v = it[k] || ''; return `<button class="chip ${v}" data-act="topic" data-k="${esc(k)}" aria-label="${esc(k)}: ${v === 'love' ? 'love it' : v === 'curious' ? 'want to try' : 'not set'}">${v === 'curious' ? '? ' : ''}${esc(k)}</button>`; }).join('')}</div></div>
+   <div class="box"><h2>Change my password or PIN</h2><input id="newPw" type="password" autocomplete="new-password" placeholder="6+ characters"><button class="btn" style="margin-top:8px" data-act="mypw">Save</button></div>
+   <div class="box"><button class="btn ghost" data-act="signout">Sign out</button><p class="muted">To add The Loop to your home screen: on iPhone tap Share then “Add to Home Screen”; on Android tap ⋮ then “Add to Home screen”.</p></div>`;
+}
+
+/* ---------- actions ---------- */
+async function openThread(id) {
+  S.thread = id;
+  const { data } = await sb.from('ai_messages').select('role,content,created_at').eq('thread_id', id).order('created_at');
+  S.chat = data || []; render();
+}
+async function loadThreads() {
+  const { data } = await sb.from('ai_threads').select('*').eq('member_id', S.me.id).order('created_at', { ascending: false }).limit(20);
+  S.threads = data || [];
+}
+const val = (sel) => ($(sel)?.value || '').trim();
+
+const actions = {
+  async done(b) { const c = S.challenges.find((x) => x.id === b.dataset.id); const note = $(`[data-note="${c.id}"]`)?.value.trim() || null;
+    const { error } = await sb.from('challenges').update({ status: 'done', note, done_at: new Date().toISOString() }).eq('id', c.id);
+    if (error) throw error; toast(`+${c.pts} points!`); await refresh(); },
+  async delch(b) { await sb.from('challenges').delete().eq('id', b.dataset.id); await refresh(); },
+  async post() { const text = val('#postIn'); if (!text) return toast('Write something first');
+    const kind = document.querySelector('input[name=kind]:checked')?.value || 'idea';
+    const { error } = await sb.from('posts').insert({ kind, text, share: val('#shareSel') || 'parents' }); if (error) throw error; toast('Posted'); await refresh(); },
+  async reply(b) { const ta = $(`[data-rt="${b.dataset.id}"]`), text = ta.value.trim(); if (!text) return;
+    const { error } = await sb.from('replies').insert({ post_id: b.dataset.id, text, with_ai: ta.dataset.ai === '1' }); if (error) throw error; await refresh(); },
+  async draft(b) { const ta = $(`[data-rt="${b.dataset.id}"]`); const j = await fn('draft_reply', { post_id: b.dataset.id }); ta.value = j.reply || ''; ta.dataset.ai = '1'; ta.focus(); },
+  async starters() { const j = await fn('starters'); $('#startOut').innerHTML = `<ul>${(j.starters || []).map((s) => `<li style="margin:6px 0"><b>${esc(s.who)}:</b> “${esc(s.line)}”</li>`).join('')}</ul>`; },
+  async coach() { const text = val('#coachIn'); if (!text) return toast('Type what\'s on your mind first'); const j = await fn('coach', { text }); addDrafts(j.challenges); },
+  async stretch() { const j = await fn('coach', { stretch: true }); addDrafts(j.challenges); },
+  async senddraft(b) { await sendDraft(+b.dataset.i); S.drafts.splice(+b.dataset.i, 1); await refresh(); },
+  async sendall() { for (let i = 0; i < S.drafts.length; i++) await sendDraft(i); S.drafts = []; toast('All sent'); await refresh(); },
+  bindraft(b) { S.drafts.splice(+b.dataset.i, 1); render(); },
+  async manual() { const title = val('#mTitle'); if (!title) return toast('Write the challenge first');
+    const { error } = await sb.from('challenges').insert({ to_member: val('#mTo'), title, level: val('#mLv'), pts: Math.max(0, Math.min(100, +val('#mPts') || 20)), from_label: S.me.name });
+    if (error) throw error; toast('Sent'); await refresh(); },
+  async plan() { const idea = val('#projIn'); if (!idea) return toast('Describe the project first'); S.plan = await fn('project_plan', { idea }); render(); },
+  binplan() { S.plan = null; render(); },
+  async saveplan() { const p = S.plan; const { error } = await sb.from('projects').insert({ title: String(p.title).slice(0, 120), goal: String(p.goal || '').slice(0, 1000), roles: p.roles, status: 'doing' }); if (error) throw error; S.plan = null; toast('Project started'); await refresh(); },
+  async role(b) { const p = S.projects.find((x) => x.id === b.dataset.id); const roles = [...p.roles]; roles[+b.dataset.i] = { ...roles[+b.dataset.i], done: b.checked };
+    const { error } = await sb.from('projects').update({ roles }).eq('id', p.id); if (error) throw error; await refresh(); },
+  async pstatus(b) { await sb.from('projects').update({ status: b.dataset.s }).eq('id', b.dataset.id); await refresh(); },
+  async delproj(b) { await sb.from('projects').delete().eq('id', b.dataset.id); await refresh(); },
+  async whatif() { const idea = val('#wiIn'); if (!idea) return toast('Type your idea first'); S.whatif = await fn('whatif', { idea }); S.whatif.idea = idea; render(); },
+  binwi() { S.whatif = null; render(); },
+  async sharewi() { const w = S.whatif; const text = `${w.idea}\n\nHow it could work:\n${(w.steps || []).map((x, i) => `${i + 1}. ${x.title}: ${x.how}`).join('\n')}\n\nFirst step today: ${w.first_step}`;
+    const { error } = await sb.from('posts').insert({ kind: 'whatif', text: text.slice(0, 2000), share: 'family' }); if (error) throw error; S.whatif = null; toast('Shared on the wall'); await refresh(); },
+  newchat() { S.thread = null; S.chat = []; render(); },
+  async openthread(b) { await openThread(b.dataset.id); },
+  async send() { const message = val('#chatIn'); if (!message) return;
+    S.chat.push({ role: 'user', content: message }); render();
+    try { const j = await fn('chat', { message, thread_id: S.thread }); S.thread = j.thread_id; S.chat.push({ role: 'assistant', content: j.reply }); await loadThreads(); }
+    catch (e) { S.chat.pop(); render(); $('#chatIn').value = message; throw e; }
+    render(); },
+  async story() { const j = await fn('story', { thread_id: S.thread });
+    const { error } = await sb.from('stories').insert({ title: String(j.title).slice(0, 120), steps: (j.steps || []).slice(0, 8), result: String(j.result || '').slice(0, 1000) });
+    if (error) throw error; toast('Posted to the wall'); S.tab = 'wall'; await refresh(); },
+  togglestory() { const f = $('#storyForm'); f.hidden = !f.hidden; },
+  async savestory() { const title = val('#stT'); if (!title) return toast('Give it a title');
+    const steps = val('#stS').split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10).map((s) => ({ step: s.slice(0, 300) }));
+    const { error } = await sb.from('stories').insert({ title, steps, result: val('#stR') || null }); if (error) throw error; await refresh(); },
+  async delstory(b) { await sb.from('stories').delete().eq('id', b.dataset.id); await refresh(); },
+  async topic(b) { const it = { ...(S.me.interests || {}) }, k = b.dataset.k, v = it[k];
+    if (!v) it[k] = 'love'; else if (v === 'love') it[k] = 'curious'; else delete it[k];
+    S.me.interests = it; render(); const { error } = await sb.from('members').update({ interests: it }).eq('id', S.me.id); if (error) throw error; },
+  async mypw() { const p = val('#newPw'); if (p.length < 6) return toast('At least 6 characters'); const { error } = await sb.auth.updateUser({ password: p }); if (error) throw error; toast('Saved'); $('#newPw').value = ''; },
+  async signout() { await sb.auth.signOut(); S = { ...S, me: null, tab: null, drafts: [], chat: [], thread: null, threads: [] }; loginView(); },
+  async addmember() { const name = val('#aName'), username = val('#aUser').toLowerCase(), password = val('#aPw');
+    if (!name || !username || password.length < 6) return toast('Fill in name, username and a 6+ character PIN');
+    await fn('add_member', { name, username, password, role: val('#aRole'), age: val('#aAge') || null }); toast(`${name} added. Username: ${username}`); await refresh(); },
+  async resetpw(b) { const box = b.closest('.item'); if (box.querySelector('.pwrow')) return;
+    box.insertAdjacentHTML('beforeend', `<div class="row pwrow" style="margin-top:6px"><input placeholder="New PIN (6+)" style="flex:1" data-pw="${b.dataset.id}"><button class="btn sm" data-act="savepw" data-id="${b.dataset.id}">Save</button></div>`); },
+  async savepw(b) { const v = $(`[data-pw="${b.dataset.id}"]`).value.trim(); await fn('reset_password', { member_id: b.dataset.id, password: v }); toast(`New PIN saved for ${M(b.dataset.id).name}`); render(); },
+  async remove(b) { const box = b.closest('.item'); if (box.querySelector('.confirm')) return;
+    box.insertAdjacentHTML('beforeend', `<div class="row confirm" style="margin-top:6px"><span class="err">Remove ${esc(M(b.dataset.id).name)} and all their posts?</span><button class="btn acc sm" data-act="removeyes" data-id="${b.dataset.id}">Yes, remove</button></div>`); },
+  async removeyes(b) { await fn('remove_member', { member_id: b.dataset.id }); toast('Removed'); await refresh(); },
+  async viewchats(b) { const id = b.dataset.id;
+    const { data: threads } = await sb.from('ai_threads').select('*').eq('member_id', id).order('created_at', { ascending: false }).limit(30);
+    const { data: msgs } = await sb.from('ai_messages').select('*').eq('member_id', id).order('created_at').limit(600);
+    const by = {}; (msgs || []).forEach((m) => (by[m.thread_id] = by[m.thread_id] || []).push(m));
+    const flaggedThread = (msgs || []).find((m) => m.flagged)?.thread_id;
+    S.viewChats = { id, threads: threads || [], msgs: by, open: flaggedThread }; S.tab = 'family'; render(); },
+  closechats() { S.viewChats = null; render(); },
+};
+function addDrafts(list) {
+  (list || []).forEach((c) => S.drafts.push({ to: c.to, title: String(c.title || '').slice(0, 200), why: String(c.why || '').slice(0, 300), level: LV[c.level] ? c.level : 'stretch', pts: Math.max(5, Math.min(50, +c.pts || 20)) }));
+  if (!list?.length) toast('No suggestions came back. Try saying it another way.'); render();
+}
+async function sendDraft(i) {
+  const d = S.drafts[i], title = $(`[data-dt="${i}"]`)?.value.trim() || d.title;
+  const { error } = await sb.from('challenges').insert({ to_member: d.to, title, why: d.why, level: d.level, pts: d.pts, from_label: S.me.name + ' + AI' });
+  if (error) throw error;
+}
+
+document.addEventListener('click', (e) => {
+  const tab = e.target.closest('[data-tab]');
+  if (tab) { S.tab = tab.dataset.tab; if (S.tab === 'ai') loadThreads().then(render); render(); scrollTo({ top: 0 }); return; }
+  const b = e.target.closest('[data-act]'); if (!b || b.tagName === 'INPUT') return;
+  const a = actions[b.dataset.act]; if (a) busy(b, () => a(b));
+});
+document.addEventListener('change', (e) => {
+  const b = e.target.closest('input[data-act="role"]'); if (b) busy(null, () => actions.role(b));
+});
+
+start();
