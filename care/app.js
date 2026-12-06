@@ -16,7 +16,7 @@ const NIGHT=[{k:"asleep",l:"Checked — asleep"},{k:"awake",l:"Awake"},{k:"repos
 const PLAN=[{k:"rules",l:"House rules for carers"},{k:"about",l:"About Jade"},{k:"matters",l:"What matters to Jade"},{k:"health",l:"Diagnosis & treatment"},{k:"mobility",l:"Mobility & transfers"},
  {k:"personal",l:"Personal care & skin"},{k:"eating",l:"Eating, drinking & bowels"},{k:"night",l:"Night-time routine"},{k:"risks",l:"Risks & what to watch for"},
  {k:"team",l:"Care team"},{k:"contacts",l:"Contacts"}];
-const COLLS=["meds","records","tasks","taskdone","night","nightshift","obs","handover","plan","shifts","appts"];
+const COLLS=["meds","records","tasks","taskdone","night","nightshift","obs","handover","plan","shifts","appts","leave"];
 const S={};COLLS.forEach(c=>S[c]=[]);
 let ready=false,failed=false,tab="today",marView="today",logView="obs";
 let selDate=new Date(),nightDate=nightOf(new Date()),chartMedId=null,chartMonth=new Date(new Date().getFullYear(),new Date().getMonth(),1),sheet=null;
@@ -125,7 +125,9 @@ function vToday(){
  const me=myShift(),others=openShifts().filter(x=>!me||x._id!==me._id);
  h+='<div class="card duty'+(me?'':' off')+'">'+(me?'<div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><div><b>'+esc(me.name)+' — on shift</b><div class="meta" style="font-size:13.5px">On shift since '+hm(me.in)+'.</div></div><button class="btn small primary" data-act="signout" data-v="'+esc(me._id)+'">Sign out</button></div>'+pushCard()
   :'<b>Starting a shift?</b><div class="meta" style="font-size:13.5px;margin-bottom:8px">Start your shift so your hours are logged and the medication and appointment alarms come to your phone.</div><button class="btn primary" data-act="signin">Start my shift</button>')+
-  (others.length?'<div class="meta" style="font-size:13px;margin-top:8px">Also on shift: '+others.map(o=>esc(o.name)+' since '+hm(o.in)).join(', ')+'</div>':'')+'</div>';
+  offToday()+(others.length?'<div class="meta" style="font-size:13px;margin-top:8px">Also on shift: '+others.map(o=>esc(o.name)+' since '+hm(o.in)).join(', ')+'</div>':'')+'</div>';
+ const pend=ME&&ME.role==="admin"?S.leave.filter(l=>l.status==="pending").length:0;
+ if(pend)h+='<div class="alert amber"><b>'+pend+' leave request'+(pend>1?'s':'')+' waiting</b><a href="#" data-act="goleave" style="color:inherit;font-weight:700">Review now</a></div>';
  const ap=upcomingAppts(7);
  h+='<div class="h2"><h2>Appointments</h2><span><a href="#" data-act="appt" style="color:var(--teal);font-weight:700">+ Add</a></span></div>';
  h+=ap.length?ap.map(a=>'<button class="row" data-act="appt" data-v="'+esc(a._id)+'"><span class="tick" style="border-color:var(--teal);color:var(--teal);font-size:11px;width:auto;border-radius:8px;padding:0 6px;height:30px">'+esc(a.time||'')+'</span><span class="i"><span class="n" style="display:block">'+esc(a.title)+'</span><span class="d" style="display:block">'+esc(shortD(parseD(a.date)))+(a.where?' · '+esc(a.where):'')+'</span></span></button>').join(''):'<div class="meta" style="font-size:13.5px;margin:0 2px">Nothing in the next 7 days.</div>';
@@ -221,8 +223,9 @@ function vNight(){
 
 /* LOG */
 function vLog(){
- let h='<div class="seg">'+[["obs","Obs"],["handover","Handover"],["hours","Carer hours"]].map(x=>'<button data-act="logv" data-v="'+x[0]+'" class="'+(logView===x[0]?'on':'')+'">'+x[1]+'</button>').join('')+'</div>';
+ let h='<div class="seg">'+[["obs","Obs"],["handover","Handover"],["hours","Hours"],["leave","Leave"+(ME&&ME.role==="admin"&&S.leave.some(l=>l.status==="pending")?" •":"")]].map(x=>'<button data-act="logv" data-v="'+x[0]+'" class="'+(logView===x[0]?'on':'')+'">'+x[1]+'</button>').join('')+'</div>';
  if(logView==="hours")return h+vHours();
+ if(logView==="leave")return h+vLeave();
  if(logView==="handover"){
   h+='<button class="btn primary" data-act="hand">+ Write a handover note</button>';
   const list=S.handover.slice().sort((a,b)=>String(b.at).localeCompare(String(a.at))).slice(0,40);
@@ -424,7 +427,9 @@ A.delshift=async function(){if(await del("shifts/"+sheet.x._id))done("Shift dele
 A.week=function(d){weekStart=addDays(weekStart,Number(d.v));render();};
 A.copyhours=function(){const end=addDays(weekStart,7),list=S.shifts.filter(x=>x.out&&new Date(x.in)>=weekStart&&new Date(x.in)<end).sort((a,b)=>String(a.in).localeCompare(String(b.in)));
  let o="Carer hours — week of "+shortD(weekStart)+"\n\n";list.forEach(x=>{o+=x.name+" — "+shortD(new Date(x.in))+" "+hm(x.in)+"–"+hm(x.out)+" ("+hrs(x.in,x.out).toFixed(2)+"h)\n";});
- const tot={};list.forEach(x=>tot[x.name]=(tot[x.name]||0)+hrs(x.in,x.out));o+="\nTotals:\n"+Object.keys(tot).map(n=>n+": "+tot[n].toFixed(2)+"h").join("\n");copy(o);};
+ const tot={};list.forEach(x=>tot[x.name]=(tot[x.name]||0)+hrs(x.in,x.out));const ws=fmtDate(weekStart),we=fmtDate(addDays(weekStart,6)),lv=S.leave.filter(l=>l.status==="approved"&&l.from<=we&&l.to>=ws);
+ if(lv.length)o+="\nLeave this week:\n"+lv.map(l=>l.name+" — "+l.type+" "+l.from+(l.to!==l.from?" to "+l.to:"")+(l.hours?" ("+l.hours+" hrs)":"")).join("\n")+"\n";
+ o+="\nTotals:\n"+Object.keys(tot).map(n=>n+": "+tot[n].toFixed(2)+"h").join("\n");copy(o);};
 A.appt=function(d){const a=d.v?S.appts.find(x=>x._id===d.v):null;sheet={k:"appt",a};
  open('<h3>'+(a?'Appointment':'New appointment')+'</h3><label class="f" for="ap-t">What</label><input class="fi" id="ap-t" value="'+esc(a?a.title:'')+'" placeholder="e.g. Infusion, blood test, physio">'+
  '<div class="two"><div><label class="f" for="ap-d">Date</label><input class="fi" type="date" id="ap-d" value="'+esc(a?a.date:fmtDate(new Date()))+'"></div><div><label class="f" for="ap-h">Time</label><input class="fi" type="time" id="ap-h" value="'+esc(a?a.time:'10:00')+'"></div></div>'+
@@ -506,6 +511,58 @@ async function boot(){
  ME=m.data;try{await loadAll();}catch(e){failed=true;render();return;}
  ready=true;listen();await refreshPush();render();checkAlarm(false);}
 window.addEventListener("hashchange",()=>{const h=location.hash.slice(1);if(ME&&["today","mar","night","log","plan"].includes(h)&&h!==tab){tab=h;render();}});
+/* leave */
+const LTYPES=["Annual leave","Unavailable","Sick","Other"];
+function leaveDays(l){return Math.round((parseD(l.to)-parseD(l.from))/864e5)+1;}
+function offToday(){const t=fmtDate(new Date()),off=S.leave.filter(l=>l.status==="approved"&&l.from<=t&&l.to>=t);
+ return off.length?'<div class="meta" style="font-size:13px;margin-top:8px">Off today: '+off.map(l=>esc(l.name)+' ('+esc(String(l.type).toLowerCase())+')').join(', ')+'</div>':'';}
+function leaveRow(l){const chip={pending:'<span class="chip codeN">Waiting</span>',approved:'<span class="chip given">Approved</span>',declined:'<span class="chip code">Declined</span>'}[l.status]||'';
+ const d=leaveDays(l),range=l.from===l.to?shortD(parseD(l.from)):shortD(parseD(l.from))+' – '+shortD(parseD(l.to));
+ return '<button class="row" data-act="leave" data-v="'+esc(l._id)+'"><span class="i"><span class="n" style="display:block">'+esc(l.name)+' · '+esc(l.type)+'</span><span class="d" style="display:block">'+esc(range)+' · '+d+' day'+(d>1?'s':'')+(l.hours?' · '+esc(l.hours)+' hrs':'')+'</span>'+
+ (l.note?'<span class="meta" style="display:block">'+esc(l.note)+'</span>':'')+(l.decidedBy?'<span class="meta" style="display:block">'+(l.status==="approved"?"Approved":"Declined")+' by '+esc(l.decidedBy)+'</span>':'')+'</span>'+chip+'</button>';}
+function vLeave(){const isA=ME.role==="admin",today=fmtDate(new Date()),yr=String(new Date().getFullYear());
+ const all=S.leave.slice().sort((a,b)=>String(a.from).localeCompare(String(b.from)));
+ let h='<button class="btn primary" data-act="leave">+ Request leave</button>';
+ const pend=all.filter(l=>l.status==="pending");
+ if(isA&&pend.length)h+='<div class="h2"><h2>Waiting for you</h2><span>'+pend.length+' to approve</span></div>'+pend.map(leaveRow).join('');
+ const mine=all.filter(l=>l.uid===ME.id&&l.status==="approved"&&l.type==="Annual leave"&&String(l.from).startsWith(yr));
+ h+='<div class="card kv"><b>Your annual leave '+yr+'</b><span>'+mine.reduce((s,l)=>s+leaveDays(l),0)+' days approved</span></div>';
+ const up=all.filter(l=>l.to>=today&&l.status!=="declined"&&!(isA&&l.status==="pending"));
+ h+='<div class="h2"><h2>Leave diary</h2><span>coming up</span></div>';
+ if(!up.length)h+='<div class="card empty">No leave booked yet.</div>';
+ let mo='';up.forEach(l=>{const m=parseD(l.from).toLocaleDateString("en-GB",{month:"long",year:"numeric"});if(m!==mo){mo=m;h+='<div class="meta" style="margin:14px 2px 2px;font-weight:700;font-size:13px">'+esc(m)+'</div>';}h+=leaveRow(l);});
+ const past=all.filter(l=>l.to<today||l.status==="declined").reverse().slice(0,30);
+ if(past.length)h+='<details style="margin-top:14px"><summary style="font-weight:650;cursor:pointer">Past and declined</summary>'+past.map(leaveRow).join('')+'</details>';
+ return h;}
+function clashes(from,to,uid){return S.leave.filter(l=>l.status==="approved"&&l.uid!==uid&&l.from<=to&&l.to>=from);}
+A.goleave=function(){tab="log";logView="leave";history.replaceState(null,"","#log");render();window.scrollTo(0,0);};
+A.leave=function(d){const l=d.v?S.leave.find(x=>x._id===d.v):null,isA=ME.role==="admin";sheet={k:"leave",l};
+ const canEdit=!l||isA||(l.uid===ME.id&&l.status==="pending");
+ if(l&&!canEdit){const c=clashes(l.from,l.to,l.uid);open('<h3>'+esc(l.name)+' · '+esc(l.type)+'</h3><div class="sub">'+esc(shortD(parseD(l.from)))+' – '+esc(shortD(parseD(l.to)))+' · '+leaveDays(l)+' days · '+esc(l.status)+'</div>'+(l.note?'<div>'+esc(l.note)+'</div>':'')+(c.length?'<div class="meta" style="margin-top:8px">Also off: '+c.map(x=>esc(x.name)).join(', ')+'</div>':''));return;}
+ const t=fmtDate(new Date());
+ open('<h3>'+(l?'Leave':'Request leave')+'</h3><div class="sub">'+(l?esc(l.name)+' · '+esc(l.status):isA?'Book leave for yourself or anyone in the team — it’s approved straight away.':'James or Kathleen will approve it.')+'</div>'+
+ (!l&&isA?'<label class="f" for="lv-who">Who</label><select class="fi" id="lv-who">'+MEMBERS.filter(m=>m.active).map(m=>'<option value="'+esc(m.id)+'" '+(m.id===ME.id?'selected':'')+'>'+esc(m.name)+'</option>').join('')+'</select>':'')+
+ '<label class="f" for="lv-type">Type</label><select class="fi" id="lv-type">'+LTYPES.map(x=>'<option '+(l&&l.type===x?'selected':'')+'>'+x+'</option>').join('')+'</select>'+
+ '<div class="two"><div><label class="f" for="lv-from">From</label><input class="fi" type="date" id="lv-from" value="'+esc(l?l.from:t)+'"></div><div><label class="f" for="lv-to">To (inclusive)</label><input class="fi" type="date" id="lv-to" value="'+esc(l?l.to:t)+'"></div></div>'+
+ '<label class="f" for="lv-hrs">Hours of leave (for JMA, optional)</label><input class="fi" id="lv-hrs" inputmode="decimal" value="'+esc(l?l.hours||'':'')+'">'+
+ '<label class="f" for="lv-note">Note (optional)</label><input class="fi" id="lv-note" value="'+esc(l?l.note||'':'')+'" placeholder="e.g. holiday, family wedding">'+
+ '<div id="lv-clash" class="meta" style="margin-top:8px;color:var(--amber)"></div>'+
+ '<div class="row2"><button class="btn primary" data-act="saveleave">'+(l?'Save changes':isA?'Book leave':'Send request')+'</button></div>'+
+ (l&&isA&&l.status==="pending"?'<div class="row2"><button class="btn primary" data-act="leavedec" data-v="approved">Approve</button><button class="btn danger" data-act="leavedec" data-v="declined">Decline</button></div>':'')+
+ (l&&isA&&l.status!=="pending"?'<div class="row2"><button class="btn ghost" data-act="leavedec" data-v="'+(l.status==="approved"?'declined':'approved')+'">'+(l.status==="approved"?'Change to declined':'Change to approved')+'</button></div>':'')+
+ (l?'<div class="row2"><button class="btn danger" data-act="delleave">'+(l.status==="pending"&&!isA?'Cancel request':'Delete')+'</button></div>':''));
+ const chk=()=>{const f=val("lv-from"),to=val("lv-to")||f,who=l?l.uid:(document.getElementById("lv-who")?val("lv-who"):ME.id),c=clashes(f,to,who);
+  document.getElementById("lv-clash").innerHTML=c.length?'Also off then: '+c.map(x=>esc(x.name)+' ('+esc(shortD(parseD(x.from)))+' – '+esc(shortD(parseD(x.to)))+')').join(', '):'';};
+ ["lv-from","lv-to","lv-who"].forEach(id=>{const e=document.getElementById(id);if(e)e.addEventListener("change",chk);});chk();};
+A.saveleave=async function(){const l=sheet.l,isA=ME.role==="admin",from=val("lv-from"),to=val("lv-to")||from;
+ if(!from){toast("Pick the dates.");return;}if(to<from){toast("The end date is before the start date.");return;}
+ let uid=ME.id,name=ME.name;if(l){uid=l.uid;name=l.name;}else if(isA&&document.getElementById("lv-who")){uid=val("lv-who");const m=MEMBERS.find(x=>x.id===uid);name=m?m.name:name;}
+ const data=Object.assign({},l||{},{uid,name,type:val("lv-type"),from,to,hours:val("lv-hrs"),note:val("lv-note")});delete data._id;
+ if(!l){data.created=new Date().toISOString();if(isA){data.status="approved";data.decidedBy=ME.name;data.decidedAt=data.created;}else data.status="pending";}
+ if(await put("leave/"+(l?l._id:"l"+Date.now()),data))done(l?"Leave updated ✓":isA?"Leave booked ✓":"Request sent ✓");};
+A.leavedec=async function(d){const data=Object.assign({},sheet.l,{status:d.v,decidedBy:ME.name,decidedAt:new Date().toISOString()});delete data._id;
+ if(await put("leave/"+sheet.l._id,data))done(d.v==="approved"?"Approved ✓":"Declined");};
+A.delleave=async function(){if(await del("leave/"+sheet.l._id))done("Removed");};
 function copy(t){try{navigator.clipboard.writeText(t).then(()=>toast("Copied — paste into WhatsApp or a message."),()=>toast("Couldn't copy on this device."));}catch(e){toast("Couldn't copy on this device.");}}
 document.addEventListener("click",e=>{if(!audioCtx&&myShift())armAudio();const b=e.target.closest("[data-act]");if(!b)return;e.preventDefault();const f=A[b.dataset.act];if(f)f(b.dataset,b);});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&sheet)close();});
