@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Jade Care">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>Jade's Care</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+/* VOICE calm, clinical, kind. IDEA a care folder by the bed: plan, daily tasks, MAR, night log.
+   PICTURE the working day itself. COLOUR teal + white, red only for alerts. TYPE system sans.
+   LAYOUT one phone column, bottom tabs. */
+:root{color-scheme:light dark;
+ --bg:light-dark(#f3f6f7,#0f1719);--card:light-dark(#fff,#18242700);--card:light-dark(#ffffff,#172326);
+ --ink:light-dark(#18282f,#e6eef0);--muted:light-dark(#5b6f78,#9db0b6);--line:light-dark(#e1e8eb,#27373b);
+ --teal:light-dark(#0f766e,#4fc3b5);--teal-soft:light-dark(#e3f3f1,#173a37);--onteal:light-dark(#fff,#062a26);
+ --green:light-dark(#15803d,#5fd38a);--green-soft:light-dark(#e8f6ed,#16301f);
+ --red:light-dark(#b91c1c,#ff8a8a);--red-soft:light-dark(#fdecec,#3a1a1a);
+ --amber:light-dark(#a1500a,#f3b766);--amber-soft:light-dark(#fdf3e3,#382a14);
+ --blue:light-dark(#1d4ed8,#8fb0ff);--blue-soft:light-dark(#e9effd,#1a2440);--r:14px}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0}
+body{font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--ink);
+ padding-top:env(safe-area-inset-top);padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right);overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+</style>
+</head>
+<body>
+<style>
+.wrap{max-width:580px;margin:0 auto;padding:10px 14px 120px}
+header.app{padding:10px 2px 4px;display:flex;justify-content:space-between;align-items:flex-end;gap:10px}
+header.app h1{font-size:22px;margin:0;line-height:1.1;letter-spacing:-.2px}
+header.app .sub{font-size:13px;color:var(--muted);margin-top:3px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px;margin:10px 0}
+.alert{border-radius:12px;padding:12px 14px;margin:10px 0;font-size:14px;border:1px solid transparent}
+.alert.red{background:var(--red-soft);color:var(--red);border-color:color-mix(in srgb,var(--red) 25%,transparent)}
+.alert.amber{background:var(--amber-soft);color:var(--amber)}
+.alert.teal{background:var(--teal-soft);color:var(--teal)}
+.alert b{display:block;font-size:15px;margin-bottom:2px}
+.datebar{display:flex;align-items:center;gap:8px;margin:8px 0 2px}
+.datebar .dl{flex:1;text-align:center;font-weight:700;font-size:15px}
+.datebar .dl small{display:block;font-weight:500;color:var(--muted);font-size:12.5px}
+.navbtn{border:1px solid var(--line);background:var(--card);border-radius:10px;min-width:46px;min-height:46px;font-size:20px}
+.h2{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:18px 2px 6px}
+.h2 h2{font-size:16px;margin:0}.h2 span{font-size:12.5px;color:var(--muted)}
+.row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);
+ border-radius:var(--r);padding:12px;margin:6px 0;min-height:58px;cursor:pointer}
+.row:active{background:var(--teal-soft)}
+.row .i{flex:1}.row .n{font-weight:650;font-size:15px}.row .d{font-size:13px;color:var(--muted);margin-top:1px}
+.row.done .n{color:var(--muted);text-decoration:line-through;text-decoration-thickness:1px}
+.meta{font-size:12px;color:var(--muted);margin-top:3px}
+.tick{width:30px;height:30px;border-radius:50%;border:2px solid var(--line);flex:none;display:grid;place-items:center;font-weight:800;font-size:15px;color:var(--onteal)}
+.row.done .tick{background:var(--green);border-color:var(--green)}
+.chip{min-width:66px;text-align:center;border-radius:999px;padding:6px 10px;font-size:12.5px;font-weight:700;white-space:nowrap}
+.chip.due{background:var(--bg);color:var(--muted);border:1px solid var(--line)}
+.chip.given{background:var(--green-soft);color:var(--green)}.chip.code{background:var(--red-soft);color:var(--red)}
+.chip.codeS{background:var(--blue-soft);color:var(--blue)}.chip.codeN{background:var(--amber-soft);color:var(--amber)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:none;border-radius:12px;padding:12px 16px;
+ font-size:15px;font-weight:650;min-height:48px;cursor:pointer}
+.btn.primary{background:var(--teal);color:var(--onteal);width:100%}.btn.ghost{background:var(--teal-soft);color:var(--teal);width:100%}
+.btn.danger{background:var(--red-soft);color:var(--red);width:100%}.btn.small{min-height:40px;padding:8px 12px;font-size:13.5px;width:auto}
+.btn:focus-visible,.row:focus-visible,.navbtn:focus-visible,.seg button:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
+.seg{display:flex;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:3px;margin:8px 0}
+.seg button{flex:1;border:none;background:none;border-radius:9px;padding:10px 6px;font-size:14px;font-weight:650;color:var(--muted);min-height:44px;cursor:pointer}
+.seg button.on{background:var(--teal);color:var(--onteal)}
+.prog{height:8px;border-radius:99px;background:var(--line);overflow:hidden;margin-top:8px}.prog i{display:block;height:100%;background:var(--teal)}
+.qgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}
+.qgrid button{border:1.5px solid var(--line);background:var(--card);border-radius:12px;padding:12px;min-height:52px;font-weight:650;font-size:14px;text-align:left;cursor:pointer}
+.qgrid button.sel{border-color:var(--teal);background:var(--teal-soft)}
+.qgrid button.wide{grid-column:1/-1}
+.tl{border-left:3px solid var(--teal-soft);margin:8px 0 8px 10px;padding-left:14px}
+.tl .e{position:relative;padding:8px 0;border-bottom:1px dashed var(--line);display:flex;gap:10px;align-items:flex-start}
+.tl .e::before{content:"";position:absolute;left:-21px;top:14px;width:11px;height:11px;border-radius:50%;background:var(--teal)}
+.tl .e.flag::before{background:var(--red)}
+.tl .t{font-weight:750;font-variant-numeric:tabular-nums;white-space:nowrap;width:46px}
+.tl .x{flex:1;font-size:14px}
+.plan h3{font-size:15px;margin:0 0 6px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.plan .txt{white-space:pre-wrap;font-size:14.5px}.plan .blank{color:var(--muted);font-style:italic;font-size:14px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:14px}.kv b{white-space:nowrap}
+.tabbar{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);display:flex;z-index:40;padding-bottom:env(safe-area-inset-bottom)}
+.tabbar button{flex:1;background:none;border:none;padding:12px 2px 10px;font-size:12.5px;color:var(--muted);font-weight:650;min-height:56px;cursor:pointer;position:relative}
+.tabbar button.on{color:var(--teal)}.tabbar button.on::before{content:"";position:absolute;top:0;left:25%;right:25%;height:3px;border-radius:0 0 3px 3px;background:var(--teal)}
+.scrim{position:fixed;inset:0;background:rgba(10,25,30,.5);z-index:60;display:none}.scrim.open{display:block}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:70;background:var(--card);border-radius:18px 18px 0 0;max-height:90vh;overflow-y:auto;display:none;
+ padding:14px 16px calc(18px + env(safe-area-inset-bottom));max-width:580px;margin:0 auto}
+.sheet.open{display:block}.sheet h3{margin:4px 0 2px;font-size:17px}.sheet .sub{color:var(--muted);font-size:13.5px;margin-bottom:10px}
+.grab{width:40px;height:4px;border-radius:2px;background:var(--line);margin:0 auto 10px}
+label.f{display:block;font-size:13px;font-weight:650;color:var(--muted);margin:12px 0 4px}
+.fi{width:100%;border:1.5px solid var(--line);border-radius:10px;padding:12px;font-size:16px;background:var(--card)}
+.fi:focus{outline:none;border-color:var(--teal)}textarea.fi{min-height:120px;resize:vertical}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.row2{display:flex;gap:8px;margin-top:14px}.row2 .btn{flex:1}
+.chk{display:flex;align-items:center;gap:10px;font-size:14.5px;margin-top:10px}.chk input{width:20px;height:20px;accent-color:var(--teal)}
+.gridwrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+table.mar{border-collapse:collapse;font-size:12px}
+table.mar th,table.mar td{border:1px solid var(--line);text-align:center;padding:0}
+table.mar th{background:var(--bg);font-weight:650;color:var(--muted);font-size:11px;padding:6px 4px}
+table.mar th.sc{position:sticky;left:0;z-index:2;min-width:78px;text-align:left;padding-left:8px}
+table.mar td{min-width:34px;height:38px;font-weight:750}table.mar td.today{background:var(--teal-soft)}
+.g{color:var(--green)}.c{color:var(--red)}.cs{color:var(--blue)}.cn{color:var(--amber)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12.5px;color:var(--muted);margin-top:10px}.legend b{color:var(--ink)}
+.medpick{display:flex;gap:6px;overflow-x:auto;padding:2px;margin:8px 0}
+.medpick button{white-space:nowrap;border:1.5px solid var(--line);background:var(--card);border-radius:999px;padding:8px 14px;font-size:13.5px;font-weight:600;cursor:pointer}
+.medpick button.on{border-color:var(--teal);background:var(--teal-soft);color:var(--teal)}
+.prnrec{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13.5px;padding:8px 2px;border-top:1px dashed var(--line)}
+.toast{position:fixed;bottom:92px;left:50%;transform:translateX(-50%);background:#20363f;color:#fff;padding:10px 16px;border-radius:999px;font-size:14px;z-index:90;display:none;max-width:88%;text-align:center}
+.empty{color:var(--muted);font-size:14px;text-align:center;padding:22px 10px}
+.loading{text-align:center;color:var(--muted);padding:50px 20px}
+.alarm{position:fixed;inset:0;z-index:95;background:var(--red);color:#fff;display:none;flex-direction:column;justify-content:center;padding:28px 22px calc(28px + env(safe-area-inset-bottom));text-align:center}
+.alarm.open{display:flex}.alarm h2{font-size:30px;line-height:1.1;margin:0 0 8px}.alarm ul{list-style:none;padding:0;margin:14px auto;max-width:420px;text-align:left;font-size:17px}
+.alarm li{background:rgba(255,255,255,.14);border-radius:10px;padding:10px 12px;margin:6px 0}.alarm .btn{max-width:420px;margin:6px auto;width:100%}
+.alarm .btn.w{background:#fff;color:#9b1c1c}.alarm .btn.o{background:transparent;color:#fff;border:2px solid rgba(255,255,255,.7)}
+.duty{border:2px solid var(--teal);background:var(--teal-soft)}.duty.off{border-color:var(--line);background:var(--card)}
+.foot{font-size:12.5px;color:var(--muted);text-align:center;margin-top:18px}
+</style>
+<div class="wrap">
+  <header class="app"><div><h1>Jade's Care Plan</h1><div class="sub" id="hsub">Daily care · Medication · Night log</div></div></header>
+  <main id="view"><div class="loading">Opening Jade's care app…</div></main>
+</div>
+<nav class="tabbar" id="tabbar">
+  <button data-act="tab" data-v="today" id="t-today">Today</button>
+  <button data-act="tab" data-v="mar" id="t-mar">MAR</button>
+  <button data-act="tab" data-v="night" id="t-night">Night</button>
+  <button data-act="tab" data-v="log" id="t-log">Obs &amp; notes</button>
+  <button data-act="tab" data-v="plan" id="t-plan">Care plan</button>
+</nav>
+<div class="scrim" id="scrim" data-act="close"></div>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>
+<div class="toast" id="toast" role="status"></div>
+<div class="alarm" id="alarm" role="alertdialog" aria-live="assertive"></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
