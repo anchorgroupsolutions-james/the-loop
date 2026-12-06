@@ -264,7 +264,7 @@ function vPlan(){
  '<b>Next infusion</b><span>'+(P.nextInfusion?esc(shortD(parseD(P.nextInfusion))):'<i style="color:var(--muted)">add date</i>')+'</span></div></div>';
  const st=slotTimes();
  h+='<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>Medication alarm times</b><button class="btn small ghost" data-act="times">Edit</button></div><div class="kv" style="margin-top:8px">'+SLOTS.map(s=>'<b>'+s.label+'</b><span>'+esc(st[s.id])+'</span>').join('')+'</div>'+
- '<div class="meta" style="font-size:13px;margin-top:8px">Alarms go to the phone of whoever is on shift — even when it’s locked. It reminds them every 15 minutes, up to 4 times, until the doses are recorded. If nobody is signed in, the admin gets one nudge when a round is 45 minutes late.</div>'+pushCard(true)+'</div>';
+ '<div class="meta" style="font-size:13px;margin-top:8px">Alarms go to the phone of whoever is on shift — even when it’s locked. It reminds them every 15 minutes, up to 4 times, until the doses are recorded. If nobody is signed in when a round is 45 minutes late, the people ticked for the overdue nudge get one reminder.</div>'+pushCard(true)+'</div>';
  PLAN.forEach(f=>{h+='<div class="card plan"><h3>'+f.l+'<button class="btn small ghost" data-act="pedit" data-v="'+f.k+'">Edit</button></h3>'+(P[f.k]?'<div class="txt">'+esc(P[f.k])+'</div>':(f.k==="rules"?'<button class="btn primary" data-act="seedrules">Load suggested house rules</button><div class="meta">Edit them after to suit your house.</div>':'<div class="blank">Not filled in yet — tap Edit.</div>'))+'</div>';});
  h+=(P.updatedBy?'<div class="foot">Last updated '+esc(shortD(new Date(P.updatedAt)))+' by '+esc(P.updatedBy)+'</div>':'');
  h+=teamCard();
@@ -466,20 +466,23 @@ A.pushtest=async()=>{try{const r=await fn("test");toast(r.sent?"Test sent — lo
 const ROLE={admin:"Admin",carer:"Carer",family:"Family"};
 function teamCard(){if(!ME||ME.role!=="admin")return '<div class="card"><b>Logins</b><div class="meta" style="font-size:13.5px">Need a login for someone, or forgotten a password? Ask James.</div></div>';
  return '<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>Team & logins</b><button class="btn small ghost" data-act="addmem">+ Add person</button></div>'+
- MEMBERS.map(m=>'<button class="row" data-act="mem" data-v="'+esc(m.id)+'" style="'+(m.active?'':'opacity:.5')+'"><span class="i"><span class="n" style="display:block">'+esc(m.name)+(m.id===ME.id?' (you)':'')+'</span><span class="d" style="display:block">Username: '+esc(m.username)+' · '+ROLE[m.role]+(m.active?'':' · removed')+'</span></span><span class="chip due">Manage</span></button>').join('')+
+ MEMBERS.map(m=>'<button class="row" data-act="mem" data-v="'+esc(m.id)+'" style="'+(m.active?'':'opacity:.5')+'"><span class="i"><span class="n" style="display:block">'+esc(m.name)+(m.id===ME.id?' (you)':'')+'</span><span class="d" style="display:block">Username: '+esc(m.username)+' · '+ROLE[m.role]+(m.nudge?' · gets overdue nudge':'')+(m.active?'':' · removed')+'</span></span><span class="chip due">Manage</span></button>').join('')+
  '<div class="meta">Give each person their username and password in person or by text. They can only see Jade’s care app — not The Loop.</div></div>';}
 A.addmem=function(){sheet={k:"addmem"};open('<h3>Add a person</h3><div class="sub">Creates their login for the care app.</div><label class="f" for="am-n">Name</label><input class="fi" id="am-n" placeholder="e.g. Megan James">'+
  '<label class="f" for="am-u">Username</label><input class="fi" id="am-u" autocapitalize="none" placeholder="e.g. megan"><label class="f" for="am-p">Password (6+ characters)</label><input class="fi" id="am-p" type="text" autocomplete="off">'+
  '<label class="f" for="am-r">Role</label><select class="fi" id="am-r"><option value="carer">Carer — records care, signs in and out</option><option value="family">Family — records care, signs in and out</option><option value="admin">Admin — also manages logins</option></select>'+
+ '<label class="chk"><input type="checkbox" id="am-nudge"> Gets the overdue nudge when nobody is signed in</label>'+
  '<div class="row2"><button class="btn primary" data-act="saveaddmem">Create login</button></div>');};
-A.saveaddmem=async function(){try{const r=await fn("addMember",{name:val("am-n"),username:val("am-u"),password:document.getElementById("am-p").value,role:val("am-r")});
+A.saveaddmem=async function(){try{const r=await fn("addMember",{name:val("am-n"),username:val("am-u"),password:document.getElementById("am-p").value,role:val("am-r"),nudge:document.getElementById("am-nudge").checked});
  const m=await sb.from("care_members").select("*").order("created_at");MEMBERS=m.data||[];sheet=null;close();toast("Login created: "+r.username);}catch(e){toast(e.message);}};
 A.mem=function(d){const m=MEMBERS.find(x=>x.id===d.v);if(!m)return;sheet={k:"mem",m};const self=m.id===ME.id;
  open('<h3>'+esc(m.name)+'</h3><div class="sub">Username: '+esc(m.username)+' · '+ROLE[m.role]+'</div><label class="f" for="mm-p">New password</label><input class="fi" id="mm-p" type="text" autocomplete="off" placeholder="6+ characters"><div class="row2"><button class="btn ghost" data-act="mempw">Reset password</button></div>'+
+ '<div class="row2"><button class="btn ghost" data-act="memnudge">'+(m.nudge?'Stop the overdue nudge':'Give them the overdue nudge')+'</button></div>'+
  (self?'':'<label class="f" for="mm-r">Role</label><select class="fi" id="mm-r">'+Object.keys(ROLE).map(k=>'<option value="'+k+'" '+(m.role===k?'selected':'')+'>'+ROLE[k]+'</option>').join('')+'</select><div class="row2"><button class="btn ghost" data-act="memrole">Change role</button></div>'+
  '<div class="row2"><button class="btn '+(m.active?'danger':'primary')+'" data-act="memact">'+(m.active?'Remove access':'Give access back')+'</button></div>'));};
 async function memDo(action,body,msg){try{await fn(action,Object.assign({id:sheet.m.id},body));const m=await sb.from("care_members").select("*").order("created_at");MEMBERS=m.data||[];sheet=null;close();toast(msg);}catch(e){toast(e.message);}}
 A.mempw=()=>memDo("resetPassword",{password:document.getElementById("mm-p").value},"Password changed ✓");
+A.memnudge=()=>memDo("setNudge",{nudge:!sheet.m.nudge},sheet.m.nudge?"Overdue nudge off":"Overdue nudge on ✓");
 A.memrole=()=>memDo("setRole",{role:val("mm-r")},"Role changed ✓");
 A.memact=()=>memDo("setActive",{active:!sheet.m.active},sheet.m.active?"Access removed":"Access restored");
 A.logout=async function(){try{const r=await swReg();const s=r&&await r.pushManager.getSubscription();if(s){await sb.from("care_push").delete().eq("endpoint",s.endpoint);await s.unsubscribe();}}catch(e){}
