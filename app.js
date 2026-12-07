@@ -37,6 +37,39 @@ const ptsOf = (id) => S.challenges.filter((c) => c.to_member === id && c.status 
 
 function toast(t) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.appendChild(d); setTimeout(() => d.remove(), 3200); }
 
+/* ---------- notifications ---------- */
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+function b64ToU8(b) { const p = '='.repeat((4 - (b.length % 4)) % 4); const r = atob((b + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...r].map((c) => c.charCodeAt(0))); }
+let swReg = null;
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').then((r) => (swReg = r)).catch(() => {});
+async function subscribePush() {
+  const reg = swReg || (await navigator.serviceWorker.ready);
+  const { key } = await fn('push_key');
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(key) });
+  await fn('push_subscribe', { sub: sub.toJSON() });
+  lsSet('loop.push.' + S.me.id, 'on');
+}
+async function enablePush() {
+  if (!pushSupported()) throw new Error(isIOS && !standalone() ? 'Add The Loop to your Home Screen first, then open it from there.' : 'This phone or browser can\'t do notifications.');
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') throw new Error('Notifications weren\'t allowed. You can switch them on in your phone\'s settings for The Loop.');
+  await subscribePush();
+  toast('Notifications are on');
+}
+function pushBanner() {
+  if (lsGet('loop.push.skip.' + S.me.id)) return '';
+  if (isIOS && !standalone()) return `<div class="notice" style="margin-bottom:14px"><b>Get notifications:</b> tap Share, then “Add to Home Screen”, and open The Loop from your Home Screen. <button class="btn ghost sm" data-act="skippush">Not now</button></div>`;
+  if (!pushSupported() || Notification.permission !== 'default') return '';
+  return `<div class="box" style="border:2px solid var(--acc)"><h3>Turn on notifications?</h3><p class="muted" style="margin:4px 0 10px">${isParent() ? 'Get a ping when someone needs a hand, plus one round-up each evening.' : 'Get a ping when you\'re set a challenge or someone replies to you.'}</p>
+   <div class="row"><button class="btn acc" data-act="pushon">Turn on</button><button class="btn ghost" data-act="skippush">Not now</button></div></div>`;
+}
+const notify = (event, id) => { if (id) fn('notify', { event, id }).catch(() => {}); };
+
 async function fn(action, payload = {}) {
   const { data } = await sb.auth.getSession();
   const h = { 'content-type': 'application/json', apikey: SB_KEY };
@@ -122,10 +155,13 @@ async function boot() {
   try { await load(); } catch (e) { return loginView('Couldn\'t load your family. Check your signal and try again.'); }
   if (!S.me) { await sb.auth.signOut(); return loginView('This login isn\'t linked to a family.'); }
   sb.from('members').update({ last_seen: new Date().toISOString() }).eq('id', S.me.id).then(() => {});
+  const h = location.hash.slice(1); if (h) S.tab = h;
   S.tab = S.tab || (isParent() ? 'digest' : 'today');
   render();
+  if (pushSupported() && Notification.permission === 'granted' && S.me.notify !== false) subscribePush().catch(() => {});
 }
 async function refresh() { await load(); render(); }
+window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (S.me && h && h !== S.tab) { S.tab = h; render(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me) refresh().catch(() => {}); });
 
 /* ---------- shell ---------- */
@@ -138,7 +174,7 @@ function render() {
   const t = tabs(), cur = t.find((x) => x[0] === S.tab) ? S.tab : t[0][0]; S.tab = cur;
   const views = { digest: vDigest, coach: vCoach, inbox: vInbox, ai: vAI, build: vBuild, wall: vWall, family: vFamily, me: vMe, today: vToday, share: vShare };
   app.innerHTML = `<header class="top"><div class="row"><div><h1>The Loop</h1><small>Hi ${esc(S.me.name)} · ${ptsOf(S.me.id)} pts</small></div></div></header>
-   <main class="wrap ${little() ? 'big' : ''}">${views[cur]()}</main>
+   <main class="wrap ${little() ? 'big' : ''}">${pushBanner()}${views[cur]()}</main>
    <nav class="tabs">${t.map(([id, lab, ic]) => `<button data-tab="${id}" ${id === cur ? 'aria-current="page"' : ''}>${icon(ic)}${lab}</button>`).join('')}</nav>`;
   if (cur === 'ai') { const c = $('#chatEnd'); c && c.scrollIntoView({ block: 'end' }); }
 }
@@ -292,6 +328,12 @@ function vMe() {
   const it = S.me.interests || {};
   return `<div class="box"><h2>${little() ? 'Things I like' : 'What I\'m into'}</h2><p class="muted">Tap once: I love it. Tap again: I'd like to try it. Again to clear. Challenges are picked from these.</p>
    <div class="chips">${TOPICS.map((k) => { const v = it[k] || ''; return `<button class="chip ${v}" data-act="topic" data-k="${esc(k)}" aria-label="${esc(k)}: ${v === 'love' ? 'love it' : v === 'curious' ? 'want to try' : 'not set'}">${v === 'curious' ? '? ' : ''}${esc(k)}</button>`; }).join('')}</div></div>
+   <div class="box"><h2>Notifications</h2>
+    <p class="muted">${pushSupported() && Notification.permission === 'granted' ? 'Allowed on this phone.' : isIOS && !standalone() ? 'Add The Loop to your Home Screen to get notifications.' : 'Not switched on for this phone yet.'}</p>
+    <label class="row" style="margin:8px 0"><input type="checkbox" id="nOn" ${S.me.notify !== false ? 'checked' : ''} style="width:22px;height:22px"> Send me notifications</label>
+    <div class="row"><span>Quiet from</span><select id="qS" style="width:auto">${[...Array(24).keys()].map((h) => `<option value="${h}" ${h === (S.me.quiet_start ?? 21) ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select>
+     <span>to</span><select id="qE" style="width:auto">${[...Array(24).keys()].map((h) => `<option value="${h}" ${h === (S.me.quiet_end ?? 7) ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select></div>
+    <div class="row" style="margin-top:10px">${pushSupported() && Notification.permission !== 'granted' ? '<button class="btn acc" data-act="pushon">Turn on for this phone</button>' : ''}<button class="btn" data-act="savenotif">Save</button><button class="btn ghost" data-act="pushtest">Send me a test</button></div></div>
    <div class="box"><h2>Change my password or PIN</h2><input id="newPw" type="password" autocomplete="new-password" placeholder="6+ characters"><button class="btn" style="margin-top:8px" data-act="mypw">Save</button></div>
    <div class="box"><button class="btn ghost" data-act="signout">Sign out</button><p class="muted">To add The Loop to your home screen: on iPhone tap Share then “Add to Home Screen”; on Android tap ⋮ then “Add to Home screen”.</p></div>`;
 }
@@ -315,9 +357,9 @@ const actions = {
   async delch(b) { await sb.from('challenges').delete().eq('id', b.dataset.id); await refresh(); },
   async post() { const text = val('#postIn'); if (!text) return toast('Write something first');
     const kind = document.querySelector('input[name=kind]:checked')?.value || 'idea';
-    const { error } = await sb.from('posts').insert({ kind, text, share: val('#shareSel') || 'parents' }); if (error) throw error; toast('Posted'); await refresh(); },
+    const { data: np, error } = await sb.from('posts').insert({ kind, text, share: val('#shareSel') || 'parents' }).select('id').single(); if (error) throw error; notify('post', np.id); toast('Posted'); await refresh(); },
   async reply(b) { const ta = $(`[data-rt="${b.dataset.id}"]`), text = ta.value.trim(); if (!text) return;
-    const { error } = await sb.from('replies').insert({ post_id: b.dataset.id, text, with_ai: ta.dataset.ai === '1' }); if (error) throw error; await refresh(); },
+    const { data: nr, error } = await sb.from('replies').insert({ post_id: b.dataset.id, text, with_ai: ta.dataset.ai === '1' }).select('id').single(); if (error) throw error; notify('reply', nr.id); await refresh(); },
   async draft(b) { const ta = $(`[data-rt="${b.dataset.id}"]`); const j = await fn('draft_reply', { post_id: b.dataset.id }); ta.value = j.reply || ''; ta.dataset.ai = '1'; ta.focus(); },
   async starters() { const j = await fn('starters'); $('#startOut').innerHTML = `<ul>${(j.starters || []).map((s) => `<li style="margin:6px 0"><b>${esc(s.who)}:</b> “${esc(s.line)}”</li>`).join('')}</ul>`; },
   async coach() { const text = val('#coachIn'); if (!text) return toast('Type what\'s on your mind first'); const j = await fn('coach', { text }); addDrafts(j.challenges); },
@@ -326,11 +368,11 @@ const actions = {
   async sendall() { for (let i = 0; i < S.drafts.length; i++) await sendDraft(i); S.drafts = []; toast('All sent'); await refresh(); },
   bindraft(b) { S.drafts.splice(+b.dataset.i, 1); render(); },
   async manual() { const title = val('#mTitle'); if (!title) return toast('Write the challenge first');
-    const { error } = await sb.from('challenges').insert({ to_member: val('#mTo'), title, level: val('#mLv'), pts: Math.max(0, Math.min(100, +val('#mPts') || 20)), from_label: S.me.name });
-    if (error) throw error; toast('Sent'); await refresh(); },
+    const { data: nc, error } = await sb.from('challenges').insert({ to_member: val('#mTo'), title, level: val('#mLv'), pts: Math.max(0, Math.min(100, +val('#mPts') || 20)), from_label: S.me.name }).select('id').single();
+    if (error) throw error; notify('challenge', nc.id); toast('Sent'); await refresh(); },
   async plan() { const idea = val('#projIn'); if (!idea) return toast('Describe the project first'); S.plan = await fn('project_plan', { idea }); render(); },
   binplan() { S.plan = null; render(); },
-  async saveplan() { const p = S.plan; const { error } = await sb.from('projects').insert({ title: String(p.title).slice(0, 120), goal: String(p.goal || '').slice(0, 1000), roles: p.roles, status: 'doing' }); if (error) throw error; S.plan = null; toast('Project started'); await refresh(); },
+  async saveplan() { const p = S.plan; const { data: npj, error } = await sb.from('projects').insert({ title: String(p.title).slice(0, 120), goal: String(p.goal || '').slice(0, 1000), roles: p.roles, status: 'doing' }).select('id').single(); if (error) throw error; notify('project', npj.id); S.plan = null; toast('Project started'); await refresh(); },
   async role(b) { const p = S.projects.find((x) => x.id === b.dataset.id); const roles = [...p.roles]; roles[+b.dataset.i] = { ...roles[+b.dataset.i], done: b.checked };
     const { error } = await sb.from('projects').update({ roles }).eq('id', p.id); if (error) throw error; await refresh(); },
   async pstatus(b) { await sb.from('projects').update({ status: b.dataset.s }).eq('id', b.dataset.id); await refresh(); },
@@ -357,6 +399,11 @@ const actions = {
   async topic(b) { const it = { ...(S.me.interests || {}) }, k = b.dataset.k, v = it[k];
     if (!v) it[k] = 'love'; else if (v === 'love') it[k] = 'curious'; else delete it[k];
     S.me.interests = it; render(); const { error } = await sb.from('members').update({ interests: it }).eq('id', S.me.id); if (error) throw error; },
+  async pushon() { await enablePush(); render(); },
+  skippush() { lsSet('loop.push.skip.' + S.me.id, '1'); render(); },
+  async savenotif() { const upd = { notify: $('#nOn').checked, quiet_start: +$('#qS').value, quiet_end: +$('#qE').value };
+    const { error } = await sb.from('members').update(upd).eq('id', S.me.id); if (error) throw error; Object.assign(S.me, upd); toast('Saved'); },
+  async pushtest() { if (pushSupported() && Notification.permission === 'granted') await subscribePush().catch(() => {}); const j = await fn('push_test'); toast(j.sent ? 'Sent — check your notifications' : 'Nothing sent. Turn notifications on for this phone first.'); },
   async mypw() { const p = val('#newPw'); if (p.length < 6) return toast('At least 6 characters'); const { error } = await sb.auth.updateUser({ password: p }); if (error) throw error; toast('Saved'); $('#newPw').value = ''; },
   async signout() { await sb.auth.signOut(); S = { ...S, me: null, tab: null, drafts: [], chat: [], thread: null, threads: [] }; loginView(); },
   async addmember() { const name = val('#aName'), username = val('#aUser').toLowerCase(), password = val('#aPw');
@@ -382,8 +429,8 @@ function addDrafts(list) {
 }
 async function sendDraft(i) {
   const d = S.drafts[i], title = $(`[data-dt="${i}"]`)?.value.trim() || d.title;
-  const { error } = await sb.from('challenges').insert({ to_member: d.to, title, why: d.why, level: d.level, pts: d.pts, from_label: S.me.name + ' + AI' });
-  if (error) throw error;
+  const { data: nc, error } = await sb.from('challenges').insert({ to_member: d.to, title, why: d.why, level: d.level, pts: d.pts, from_label: S.me.name + ' + AI' }).select('id').single();
+  if (error) throw error; notify('challenge', nc.id);
 }
 
 document.addEventListener('click', (e) => {
