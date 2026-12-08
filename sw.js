@@ -11,9 +11,9 @@ self.addEventListener('push', (e) => {
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   const tab = (e.notification.data && e.notification.data.tab) || '';
-  const url = new URL('./' + (tab ? '#' + tab : ''), self.registration.scope).href;
+  const url = new URL('./index.html' + (tab ? '#' + tab : ''), self.registration.scope).href;
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((ws) => {
-    for (const w of ws) { if ('focus' in w) { if ('navigate' in w) w.navigate(url).catch(() => {}); return w.focus(); } }
+    for (const w of ws) { if (new URL(w.url).pathname.includes('/care/')) continue; if ('focus' in w) { if ('navigate' in w) w.navigate(url).catch(() => {}); return w.focus(); } }
     return self.clients.openWindow(url);
   }));
 });
