@@ -8,7 +8,7 @@ const sb = createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefr
 const DAY = 864e5;
 const TOPICS = ['Football','Outdoors','Cooking','Making & fixing','Art & drawing','Music','Gaming','Animals','Money & business','Science','Reading & stories','Helping others','Film & video','Fashion & beauty','History','Gardening','Dance','Travel','Coding & AI'];
 const LV = { comfy: 'Comfy', stretch: 'Stretch', brave: 'Brave' };
-const KIND = { problem: 'I need help', idea: 'Idea', win: 'A win!', whatif: 'What if…' };
+const KIND = { problem: 'I need help', idea: 'Idea', win: 'A win!', whatif: 'What if…', answer: 'Answer' };
 const ROLE = { parent: 'Parent', adult: 'Adult', child: 'Child', grandparent: 'Grandparent' };
 const I = {
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
@@ -29,11 +29,13 @@ const lvTag = (l) => `<span class="lv ${LV[l] ? l : 'comfy'}">${LV[l] || 'Comfy'
 const $ = (s) => document.querySelector(s);
 const app = $('#app');
 
-let S = { me: null, members: [], challenges: [], posts: [], replies: [], stories: [], projects: [], threads: [], flagged: [], drafts: [], tab: null, thread: null, chat: [], whatif: null, plan: null, viewChats: null, focus: null, ask: { text: '', reply: '', actions: [], busy: false } };
+let S = { me: null, members: [], challenges: [], posts: [], replies: [], stories: [], projects: [], threads: [], flagged: [], drafts: [], tab: null, thread: null, chat: [], whatif: null, plan: null, viewChats: null, focus: null, openPost: null, status: null, questions: [], newLogin: null, ask: { text: '', reply: '', actions: [], busy: false } };
 const M = (id) => S.members.find((m) => m.id === id) || { name: 'Someone' };
 const isParent = () => S.me?.role === 'parent';
 const parentNames = () => S.members.filter((m) => m.role === 'parent').map((m) => m.name).join(' and ') || 'Your parents';
 const little = () => S.me?.age && S.me.age <= 7;
+const big = () => little() || S.me?.role === 'grandparent';
+const HOME = location.origin + location.pathname.replace(/index\.html$/, '');
 const ptsOf = (id) => S.challenges.filter((c) => c.to_member === id && c.status === 'done').reduce((a, c) => a + c.pts, 0);
 
 function toast(t) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.appendChild(d); setTimeout(() => d.remove(), 3200); }
@@ -60,16 +62,40 @@ async function enablePush() {
   const perm = await Notification.requestPermission();
   if (perm !== 'granted') throw new Error('Notifications weren\'t allowed. You can switch them on in your phone\'s settings for The Loop.');
   await subscribePush();
+  if (S.me.notify === false) { const { error } = await sb.from('members').update({ notify: true }).eq('id', S.me.id); if (!error) S.me.notify = true; }
   toast('Notifications are on');
 }
-function pushBanner() {
-  if (lsGet('loop.push.skip.' + S.me.id)) return '';
-  if (isIOS && !standalone()) return `<div class="notice" style="margin-bottom:14px"><b>Get notifications:</b> tap Share, then “Add to Home Screen”, and open The Loop from your Home Screen. <button class="btn ghost sm" data-act="skippush">Not now</button></div>`;
-  if (!pushSupported() || Notification.permission !== 'default') return '';
-  return `<div class="box" style="border:2px solid var(--acc)"><h3>Turn on notifications?</h3><p class="muted" style="margin:4px 0 10px">${isParent() ? 'Get a ping when someone needs a hand, plus one round-up each evening.' : 'Get a ping when you\'re set a challenge or someone replies to you.'}</p>
-   <div class="row"><button class="btn acc" data-act="pushon">Turn on</button><button class="btn ghost" data-act="skippush">Not now</button></div></div>`;
+/* on, ask (can be turned on), blocked (turned off in the phone's settings), ios (needs the Home Screen first) or none. */
+function pushState() {
+  if (isIOS && !standalone()) return 'ios';
+  if (!pushSupported()) return 'none';
+  return Notification.permission === 'denied' ? 'blocked' : Notification.permission === 'granted' && lsGet('loop.push.' + S.me.id) === 'on' && S.me.notify !== false ? 'on' : 'ask';
 }
-const notify = (event, id) => { if (id) fn('notify', { event, id }).catch(() => {}); };
+const PUSH_HELP = {
+  ios: 'On iPhone: tap the Share button in Safari, choose “Add to Home Screen”, then open The Loop from there and turn them on.',
+  blocked: 'They\'re switched off for The Loop. Open your phone\'s settings, find this app or your browser under Notifications, and allow them.',
+  none: 'This browser can\'t do notifications. Try Chrome on Android, or Safari on iPhone.',
+  ask: 'So you know when someone sets you a challenge or replies.',
+};
+let installer = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installer = e; if (S.me) render(true); });
+addEventListener('appinstalled', () => { installer = null; if (S.me) render(true); });
+const DAYS_OFF = 3, snoozed = (k) => Date.now() - (+lsGet(`loop.snooze.${k}.${S.me.id}`) || 0) < DAYS_OFF * DAY;
+/* First things to do. Goes away by itself once they're done. */
+function startCard() {
+  const st = pushState(), likes = Object.keys(S.me.interests || {}).length, steps = [];
+  if (isParent()) {
+    steps.push({ done: S.members.length > 1, title: 'Add your family', text: 'Give each person a username and PIN.', go: 'family/addOne' });
+    steps.push({ done: S.challenges.length > 0, title: 'Set the first challenge', text: 'Write your own, or let the coach suggest some.', go: 'coach' });
+  } else if (!little()) steps.push({ done: likes >= 3, title: 'Pick 3 things you like', text: 'So your challenges suit you.', go: 'me/likes' });
+  if (st !== 'none') steps.push({ done: st === 'on', title: 'Turn on notifications', text: PUSH_HELP[st] || '', act: st === 'ask' ? 'pushon' : '' });
+  if (installer) steps.push({ done: false, title: 'Put The Loop on your home screen', text: 'So it opens like any other app.', act: 'install' });
+  const left = steps.filter((x) => !x.done);
+  if (!left.length || snoozed('start')) return '';
+  return `<div class="box start"><div class="row between"><h2>${left.length === steps.length ? 'Get started' : 'Nearly there'}</h2><button class="btn ghost sm" data-act="snooze" data-k="start">Later</button></div>
+   <div class="list">${left.map((x) => `<div class="gorow">${x.go || x.act ? `<button class="gomain" ${x.go ? `data-go="${x.go}"` : `data-act="${x.act}"`}><b>${x.title}</b><span>${esc(x.text)}</span></button>` : `<div class="gomain"><b>${x.title}</b><span>${esc(x.text)}</span></div>`}</div>`).join('')}</div></div>`;
+}
+const notify = (event, id) => { if (id) fn('notify', { event, id }, 'loop-notify').catch(() => {}); };
 
 async function fn(action, payload = {}, name = 'loop') {
   const { data } = await sb.auth.getSession();
@@ -91,12 +117,14 @@ async function start() {
   if (data.session) return boot();
   let status = { needsSetup: false };
   try { status = await fn('setup_status'); } catch {}
-  status.needsSetup ? setupView() : loginView();
+  const [place, who] = location.hash.slice(1).split('/');
+  if (place === 'newfamily') return setupView('', true);
+  status.needsSetup ? setupView() : loginView('', place === 'join' ? decodeURIComponent(who || '') : '');
 }
-function loginView(err = '') {
+function loginView(err = '', user = '') {
   app.innerHTML = `<div class="hero"><h1>The Loop</h1><p>Our family's challenges, problems, wins and AI projects.</p></div>
   <form class="login" id="loginF"><h2>Sign in</h2>
-   <label class="f" for="u">Username</label><input id="u" autocomplete="username" autocapitalize="none" required>
+   <label class="f" for="u">Username</label><input id="u" value="${esc(user)}" autocomplete="username" autocapitalize="none" required>
    <label class="f" for="p">Password or PIN</label><input id="p" type="password" autocomplete="current-password" required>
    <p class="err">${esc(err)}</p><button class="btn acc" style="width:100%">Sign in</button>
    <p class="muted">Forgotten it? Ask a parent in your family to reset it.</p>
@@ -108,7 +136,7 @@ function loginView(err = '') {
     e.preventDefault();
     const u = $('#u').value.trim().toLowerCase();
     const { error } = await sb.auth.signInWithPassword({ email: `${u}@${DOMAIN}`, password: $('#p').value });
-    error ? loginView('That username or password didn\'t work.') : boot();
+    error ? loginView(/fetch|network/i.test(error.message) ? 'Can\'t reach The Loop. Check your signal and try again.' : 'That username or PIN didn\'t work.', u) : boot();
   };
 }
 function setupView(err = '', needCode = false) {
@@ -129,7 +157,7 @@ function setupView(err = '', needCode = false) {
       await fn('setup', { familyName: $('#fam').value, name: $('#nm').value, username: u, password: p, code: needCode ? $('#code').value : '' });
       await sb.auth.signInWithPassword({ email: `${u}@${DOMAIN}`, password: p });
       boot();
-    } catch (er) { setupView(er.message, needCode); }
+    } catch (er) { const f = Object.fromEntries(['code', 'fam', 'nm', 'u'].map((k) => [k, $('#' + k)?.value || ''])); setupView(er.message, needCode); Object.entries(f).forEach(([k, v]) => { if ($('#' + k)) $('#' + k).value = v; }); }
   };
 }
 
@@ -152,15 +180,17 @@ async function load() {
     const since = new Date(Date.now() - 14 * DAY).toISOString();
     const fl = await sb.from('ai_messages').select('*').eq('flagged', true).gte('created_at', since).order('created_at', { ascending: false });
     S.flagged = (fl.data || []).filter((x) => x.member_id !== S.me.id);
+    fn('family_status', {}, 'loop-notify').then((j) => { const was = JSON.stringify(S.status); S.status = j; if (S.me && was !== JSON.stringify(j) && ['home', 'family'].includes(S.tab)) render(true); }).catch(() => {});
   }
 }
 async function boot() {
   try { await load(); } catch (e) { return offlineView(); }
   if (!S.me) { await sb.auth.signOut(); return loginView('This login isn\'t linked to a family.'); }
   sb.from('members').update({ last_seen: new Date().toISOString() }).eq('id', S.me.id).then(() => {});
-  S.tab = S.tab || (isParent() ? 'digest' : 'today');
+  if (!S.questions.length) S.questions = await fetch('questions.json').then((x) => x.json()).catch(() => []);
+  S.tab = S.tab || 'home';
   openHash();
-  if (pushSupported() && Notification.permission === 'granted' && S.me.notify !== false) subscribePush().catch(() => {});
+  if (pushSupported() && Notification.permission === 'granted' && S.me.notify !== false) subscribePush().then(() => render(true)).catch(() => {});
 }
 async function refresh(keep) { await load(); render(keep); }
 function offlineView() {
@@ -169,22 +199,20 @@ function offlineView() {
 }
 /* Follow a notification's link once, so opening the same one again still works. */
 function openHash() { const h = location.hash.slice(1); if (h) history.replaceState(null, '', location.pathname); go(h); }
-/* Go to a tab, or straight to one thing: post/<id>, today/<id>, chats/<member id>, set/<member id>. */
+/* Go to a tab, or straight to one thing: post/<id>, today/<id>, done/<id>, chats/<member>, set/<member>, question. */
+const ALIAS = { digest: 'home', today: 'home', coach: 'challenges', build: 'challenges', inbox: 'wall', share: 'wall' };
 function go(where) {
   const [place, id] = String(where || '').split('/');
-  S.focus = null;
+  S.focus = null; S.flagId = null; S.openPost = null;
   if (place === 'chats' && id && isParent()) return actions.viewchats({ dataset: { id } });
-  if (place === 'post' && id) {
-    const p = S.posts.find((x) => x.id === id);
-    S.tab = !p ? tabs()[0][0] : p.from_member === S.me.id ? (isParent() ? 'wall' : 'share') : isParent() ? 'inbox' : 'wall';
-    S.focus = `post-${id}`;
-  } else if (place === 'today' && id) { S.tab = isParent() ? 'digest' : 'today'; S.focus = `ch-${id}`; }
-  else if (place === 'set' && id && isParent()) { S.tab = 'coach'; S.setFor = id; S.focus = 'setOne'; }
-  else if (place === 'home') S.tab = tabs()[0][0];
-  else if (place) S.tab = place;
+  if (place === 'post' && id) { S.tab = 'wall'; S.openPost = id; S.focus = `post-${id}`; }
+  else if ((place === 'today' || place === 'done') && id) { S.tab = isParent() ? 'challenges' : 'home'; S.focus = `ch-${id}`; }
+  else if (place === 'set' && id && isParent()) { S.tab = 'challenges'; S.setFor = id; S.focus = 'setOne'; }
+  else if (place === 'question') { S.tab = 'home'; S.focus = 'question'; }
+  else if (place) { S.tab = ALIAS[place] || place; if (id) S.focus = id; else if (place === 'build') S.focus = 'projects'; }
   if (S.tab === 'ai') loadThreads().then(() => render(true));
   render();
-  if (!S.focus) scrollTo({ top: 0 });
+  if (!S.focus && !where?.includes?.('/')) scrollTo({ top: 0 });
 }
 window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (S.me && h) refresh().catch(() => {}).then(openHash); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me) refresh(true).catch(() => {}); });
@@ -206,22 +234,24 @@ function holdFields() {
 /* ---------- shell ---------- */
 function tabs() {
   return isParent()
-    ? [['digest', 'Home', 'home'], ['coach', 'Coach', 'spark'], ['inbox', 'Inbox', 'inbox'], ['ai', 'Ask AI', 'chat'], ['build', 'Projects', 'build'], ['wall', 'Wall', 'wall'], ['family', 'Family', 'people'], ['me', 'Me', 'me']]
-    : [['today', 'Today', 'home'], ['ai', 'Ask AI', 'chat'], ['share', 'Share', 'share'], ['wall', 'Wall', 'wall'], ['me', 'Me', 'me']];
+    ? [['home', 'Home', 'home'], ['challenges', 'Challenges', 'spark'], ['wall', 'Wall', 'wall'], ['ai', 'Ask AI', 'chat'], ['family', 'Family', 'people']]
+    : [['home', 'Home', 'home'], ['wall', 'Wall', 'wall'], ['ai', 'Ask AI', 'chat'], ['me', 'Me', 'me']];
 }
 function render(keep) {
   const putBack = keep === true ? holdFields() : null;
-  const t = tabs(), cur = t.find((x) => x[0] === S.tab) ? S.tab : t[0][0]; S.tab = cur;
-  const views = { digest: vDigest, coach: vCoach, inbox: vInbox, ai: vAI, build: vBuild, wall: vWall, family: vFamily, me: vMe, today: vToday, share: vShare };
-  app.innerHTML = `<header class="top"><div class="row"><div><h1>The Loop</h1><small>Hi ${esc(S.me.name)} · ${ptsOf(S.me.id)} pts</small></div></div></header>
-   <main class="wrap ${little() ? 'big' : ''}">${cur === tabs()[0][0] ? askBox() : ''}${pushBanner()}${views[cur]()}</main>
+  const t = tabs(), views = { home: isParent() ? vDigest : vToday, challenges: vCoach, wall: vWall, ai: vAI, family: vFamily, me: vMe };
+  if (!(S.tab === 'me' || t.some((x) => x[0] === S.tab))) S.tab = 'home';
+  const cur = S.tab;
+  app.innerHTML = `<header class="top"><div class="row"><div><h1>The Loop</h1><small>Hi ${esc(S.me.name)}${isParent() ? '' : ` · ${ptsOf(S.me.id)} pts`}</small></div>${isParent() ? `<button class="mebtn" data-tab="me" ${cur === 'me' ? 'aria-current="page"' : ''}>${icon('me')}Me</button>` : ''}</div></header>
+   <main class="wrap ${big() ? 'big' : ''}">${views[cur]()}</main>
    <nav class="tabs">${t.map(([id, lab, ic]) => `<button data-tab="${id}" ${id === cur ? 'aria-current="page"' : ''}>${icon(ic)}${lab}</button>`).join('')}</nav>`;
   putBack?.();
-  if (cur === 'ai' && !putBack) { const c = $('#chatEnd'); c && c.scrollIntoView({ block: 'end' }); }
+  if (cur === 'ai' && !putBack && S.chat.length) { const c = $('#chatEnd'); c && c.scrollIntoView({ block: 'end' }); }
   if (S.focus && !putBack) {
-    const el = document.getElementById(S.focus); S.focus = null;
-    if (el) { el.classList.add('flag'); el.scrollIntoView({ block: 'center' }); el.querySelector('textarea,input')?.focus({ preventScroll: true }); }
-  }
+    const el = document.getElementById(S.focus); S.flagId = S.focus; S.focus = null;
+    if (el) { el.closest('details')?.setAttribute('open', ''); el.classList.add('flag'); el.scrollIntoView({ block: 'center' }); el.querySelector('textarea,input')?.focus({ preventScroll: true }); }
+    else scrollTo({ top: 0 });
+  } else if (S.flagId) document.getElementById(S.flagId)?.classList.add('flag');
 }
 
 /* ---------- shared bits ---------- */
@@ -233,13 +263,28 @@ function challengeCard(c, mine) {
      mine ? `${little() ? '' : `<input data-note="${c.id}" placeholder="How did it go? (optional)" style="margin-top:8px">`}<div class="row" style="margin-top:8px"><button class="btn acc" data-act="done" data-id="${c.id}">${little() ? 'I did it!' : 'Mark done'}</button></div>`
        : isParent() ? `<div class="row" style="margin-top:6px"><button class="btn ghost sm" data-act="delch" data-id="${c.id}">Remove</button></div>` : ''}</div>`;
 }
-function postCard(p, { replyBox = false } = {}) {
-  const rs = S.replies.filter((r) => r.post_id === p.id);
-  return `<div class="item" id="post-${p.id}"><div class="row between"><span><b>${esc(M(p.from_member).name)}</b> <span class="tag ${p.kind}">${KIND[p.kind]}</span></span><span class="muted">${p.share === 'private' ? 'Just for me' : p.share === 'family' ? 'Whole family' : 'Parents'} · ${ago(p.created_at)}</span></div>
+const QUICK = ['👏 Well done!', '❤️ Love it', '💪 You\'ve got this'];
+function postCard(p) {
+  const rs = S.replies.filter((x) => x.post_id === p.id), mine = p.from_member === S.me.id, open = S.openPost === p.id, said = rs.some((x) => x.author === S.me.id);
+  const who = p.share === 'private' ? 'Just for me' : p.share === 'family' ? 'Whole family' : 'Parents';
+  return `<div class="item" id="post-${p.id}"><div class="row between"><span><b>${esc(M(p.from_member).name)}</b> <span class="tag ${p.kind}">${KIND[p.kind] || 'Post'}</span></span><span class="muted">${who} · ${ago(p.created_at)}</span></div>
+   ${p.question ? `<p class="muted" style="margin:6px 0 0">${esc(p.question)}</p>` : ''}
    <p style="margin:6px 0;white-space:pre-wrap">${esc(p.text)}</p>
-   ${rs.map((r) => `<div class="reply"><b>${esc(M(r.author).name)}${r.with_ai ? ' + AI' : ''}:</b> ${esc(r.text)}</div>`).join('')}
-   ${replyBox ? `<textarea data-rt="${p.id}" placeholder="Reply…" style="min-height:60px;margin-top:8px"></textarea>
-   <div class="row" style="margin-top:6px"><button class="btn" data-act="reply" data-id="${p.id}">Send reply</button>${isParent() ? `<button class="btn ghost" data-act="draft" data-id="${p.id}">Draft with AI</button>` : ''}</div>` : ''}</div>`;
+   ${rs.map((x) => `<div class="reply"><b>${esc(M(x.author).name)}${x.with_ai ? ' + AI' : ''}:</b> ${esc(x.text)}</div>`).join('')}
+   ${open ? `<textarea data-rt="${p.id}" placeholder="${mine ? 'Add to this…' : `Reply to ${esc(M(p.from_member).name)}…`}" style="min-height:60px;margin-top:8px"></textarea>
+   <div class="row" style="margin-top:6px"><button class="btn acc" data-act="reply" data-id="${p.id}">Send reply</button>${isParent() && !mine && p.kind !== 'answer' ? `<button class="btn ghost" data-act="draft" data-id="${p.id}">Draft with AI</button>` : ''}</div>`
+     : `<div class="row" style="margin-top:8px">${!mine && !said && p.kind !== 'problem' ? QUICK.map((q) => `<button class="btn ghost sm" data-act="quick" data-id="${p.id}" data-t="${esc(q)}" aria-label="Reply ${esc(q)}">${esc(q)}</button>`).join('') : ''}${mine && !rs.length ? '' : `<button class="btn ${p.kind === 'problem' && !said && !mine ? '' : 'ghost'} sm" data-act="openreply" data-id="${p.id}">Reply</button>`}${mine ? `<button class="btn ghost sm" data-act="delpost" data-id="${p.id}">Delete</button>` : ''}</div>`}</div>`;
+}
+/* One question a day, the same for the whole family. You see the others once you've answered. */
+const londonDate = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const todaysQuestion = () => S.questions.length ? S.questions[Math.floor(Date.parse(londonDate()) / DAY) % S.questions.length] : '';
+function questionCard() {
+  const q = todaysQuestion(); if (!q || S.members.length < 2) return '';
+  const all = S.posts.filter((p) => p.kind === 'answer' && p.question === q && Date.now() - new Date(p.created_at) < 2 * DAY), mine = all.find((p) => p.from_member === S.me.id), rest = all.filter((p) => p !== mine);
+  const names = rest.map((p) => M(p.from_member).name);
+  return `<div class="box" id="question"><p class="muted" style="margin:0">Today's family question</p><h2>${esc(q)}</h2>
+   ${mine ? [mine, ...rest].map((p) => `<div class="reply"><b>${p === mine ? 'You' : esc(M(p.from_member).name)}:</b> ${esc(p.text)}</div>`).join('') + (rest.length ? '' : '<p class="muted">You\'re first. The others will show here.</p>')
+     : `<input id="qIn" maxlength="500" placeholder="${little() ? 'A grown-up can type it for you' : 'Your answer'}" aria-label="Your answer"><div class="row" style="margin-top:8px"><button class="btn acc" data-act="answer">Answer</button><span class="muted">${names.length ? `Answer to see what ${esc(names.slice(0, 2).join(' and '))}${names.length > 2 ? ` and ${names.length - 2} more` : ''} said` : 'The whole family will see it'}</span></div>`}</div>`;
 }
 function storyCard(s) {
   const steps = Array.isArray(s.steps) ? s.steps : [];
@@ -265,7 +310,7 @@ function homeItems() {
   const answered = (p) => S.replies.some((r) => r.post_id === p.id && r.author !== p.from_member);
   const lastFlag = {}; S.flagged.forEach((f) => { if (!lastFlag[f.member_id] || f.created_at > lastFlag[f.member_id]) lastFlag[f.member_id] = f.created_at; });
   Object.entries(lastFlag).forEach(([id, at]) => need.push({ key: `flag-${id}-${at}`, go: `chats/${id}`, tone: 'problem', title: `Check in with ${M(id).name}`, text: 'Something in their AI chat may need a grown-up', can: true }));
-  S.posts.filter((p) => p.from_member !== S.me.id && !answered(p)).forEach((p) => {
+  S.posts.filter((p) => p.from_member !== S.me.id && p.kind !== 'answer' && !answered(p)).forEach((p) => {
     const who = M(p.from_member).name, text = p.text.slice(0, 110);
     if (p.kind === 'problem') need.push({ key: p.id, go: `post/${p.id}`, tone: 'problem', title: `${who} needs a hand`, text, can: true });
     else if (p.kind === 'win') need.push({ key: p.id, go: `post/${p.id}`, tone: 'win', title: `Give ${who} a well done`, text, can: true });
@@ -285,18 +330,19 @@ const goRow = (x) => `<div class="gorow ${x.tone || ''}"><button class="gomain" 
 const fold = (title, rows) => rows.length ? `<details class="fold"><summary>${title}</summary><div class="list">${rows.map(goRow).join('')}</div></details>` : '';
 function vDigest() {
   const fam = S.members.filter((m) => m.id !== S.me.id), max = Math.max(40, ...fam.map((m) => ptsOf(m.id)));
-  const { need, quiet, good } = homeItems(), open = S.challenges.filter((c) => c.status === 'open');
-  return `<div class="box"><h2>${need.length ? `${need.length} thing${need.length > 1 ? 's' : ''} for you` : 'Nothing needs you'}</h2>
-   ${need.length ? `<div class="list">${need.slice(0, 5).map(goRow).join('')}</div>${fold(`${need.length - 5} more`, need.slice(5))}` : `<p style="margin:0">${fam.length ? 'You\'re all caught up.' : 'Add your family in the Family tab to get started.'}</p>`}
-   ${fold(`Good news this week (${good.length})`, good)}${fold(`Could do with a nudge (${quiet.length})`, quiet)}</div>
+  const { need, quiet, good } = homeItems(), off = S.status ? fam.filter((m) => !S.status.on.includes(m.id)) : [];
+  if (off.length) quiet.unshift({ go: 'family', title: `${off.length} of your family won't get notifications yet`, text: off.map((m) => m.name).join(', ') });
+  return `${askBox()}${startCard()}${fam.length ? `<div class="box"><h2>${need.length ? `${need.length} thing${need.length > 1 ? 's' : ''} for you` : 'Nothing needs you'}</h2>
+   ${need.length ? `<div class="list">${need.slice(0, 5).map(goRow).join('')}</div>${fold(`${need.length - 5} more`, need.slice(5))}` : '<p style="margin:0">You\'re all caught up.</p>'}
+   ${fold(`Good news this week (${good.length})`, good)}${fold(`Could do with a nudge (${quiet.length})`, quiet)}</div>` : ''}
+   ${questionCard()}
    ${fam.length ? `<div class="box"><h2>Points board</h2>${fam.map((m) => `<div class="bar"><span>${esc(m.name)}</span><div class="track"><div class="fill" style="width:${(ptsOf(m.id) / max) * 100}%"></div></div><span class="pts">${ptsOf(m.id)}</span></div>`).join('')}
-   <div class="row" style="margin-top:12px"><button class="btn ghost" data-act="starters">Give me conversation starters</button></div><div id="startOut"></div></div>` : ''}
-   ${open.length ? `<div class="box"><h2>Open challenges</h2><div class="list">${open.slice(0, 30).map((c) => challengeCard(c, false)).join('')}</div></div>` : ''}`;
+   <div class="row" style="margin-top:12px"><button class="btn ghost" data-act="starters">Give me conversation starters</button></div><div id="startOut"></div></div>` : ''}`;
 }
 
 /* ---------- assistant ---------- */
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
-const TABNAME = { home: 'Home', coach: 'Coach', inbox: 'Inbox', ai: 'Ask AI', build: 'Projects', wall: 'Wall', family: 'Family', me: 'Me', share: 'Share' };
+const TABNAME = { home: 'Home', coach: 'Challenges', inbox: 'Wall', ai: 'Ask AI', build: 'Projects', wall: 'Wall', family: 'Family', me: 'Me', share: 'Wall' };
 function askBox() {
   const a = S.ask, eg = isParent() ? 'e.g. Get Jo to cook tea on Sunday for 30 points' : little() ? 'Tell me something' : 'e.g. I finished my challenge, it went well';
   return `<form class="box ask" id="askF"><label for="askIn"><b>What do you need?</b></label>
@@ -363,6 +409,8 @@ function talk(b) {
   try { r.start(); } catch { hearing = null; b.classList.remove('on'); toast('Talking isn\'t working on this phone. Use the mic on your keyboard.'); }
 }
 function vCoach() {
+  const open = S.challenges.filter((c) => c.status === 'open'), done = S.challenges.filter((c) => c.status === 'done').slice(0, 10);
+  if (S.members.length < 2) return `<div class="box"><h2>Challenges</h2><p>Add someone to your family first, then you can set them a challenge.</p><button class="btn acc" data-go="family/addOne">Add your family</button></div>`;
   return `<div class="box"><h2>Tell the coach</h2>
    <p class="muted">Say what's on your mind about the family. The AI suggests challenges sized to each person's age and interests. Nothing goes out until you send it.</p>
    <textarea id="coachIn" placeholder="e.g. The boys are on the Xbox all weekend. I want them outdoors, and one of them learning to handle money."></textarea>
@@ -376,36 +424,36 @@ function vCoach() {
     <label class="f" for="mTo">For</label><select id="mTo">${memberOptions(S.setFor)}</select>
     <label class="f" for="mTitle">Challenge</label><input id="mTitle" maxlength="200" placeholder="e.g. Cook breakfast for Nana on Saturday">
     <div class="row" style="margin-top:8px"><select id="mLv" style="flex:1">${Object.keys(LV).map((k) => `<option value="${k}">${LV[k]}</option>`).join('')}</select><input id="mPts" type="number" min="5" max="100" value="20" style="flex:1" aria-label="Points"></div>
-    <button class="btn" style="margin-top:8px" data-act="manual">Send challenge</button></div>`;
-}
-function vInbox() {
-  const answered = (p) => S.replies.some((r) => r.post_id === p.id && r.author !== p.from_member);
-  const list = S.posts.filter((p) => p.from_member !== S.me.id).sort((a, b) => answered(a) - answered(b));
-  return `<div class="box"><h2>Inbox</h2><p class="muted">Only what each person chose to share with parents or the family. Replies show as from you, or from you + AI.</p>
-   <div class="list">${list.map((p) => postCard(p, { replyBox: true })).join('') || '<p class="muted">Nothing shared yet.</p>'}</div></div>`;
+    <button class="btn" style="margin-top:8px" data-act="manual">Send challenge</button></div>
+   ${open.length ? `<div class="box"><h2>On the go</h2><div class="list">${open.slice(0, 30).map((c) => challengeCard(c, c.to_member === S.me.id)).join('')}</div></div>` : ''}
+   ${done.length ? `<details class="box fold"><summary>Finished (${done.length})</summary><div class="list">${done.map((c) => challengeCard(c, false)).join('')}</div></details>` : ''}
+   ${vBuild()}`;
 }
 function vBuild() {
   const pl = S.plan;
-  return `<div class="box"><h2>Family build project</h2><p class="muted">A bigger project with a role for everyone, and AI as a teammate on each step.</p>
+  return `<div class="box" id="projects"><h2>Family project</h2><p class="muted">A bigger project with a role for everyone, and AI as a teammate on each step.</p>
    <textarea id="projIn" placeholder="e.g. Make and sell Christmas gift bags from clearance finds"></textarea>
    <div class="row" style="margin-top:8px"><button class="btn acc" data-act="plan">Plan it with AI</button></div>
    ${pl ? `<div class="item" style="margin-top:10px"><h3>${esc(pl.title)}</h3><p style="margin:6px 0">${esc(pl.goal)}</p><ul>${(pl.roles || []).map((r) => `<li><b>${esc(M(r.member).name)}:</b> ${esc(r.role)}</li>`).join('')}</ul>
      <div class="row"><button class="btn" data-act="saveplan">Start this project</button><button class="btn ghost" data-act="binplan">Bin it</button></div></div>` : ''}</div>
-   <div class="box"><h2>Projects</h2><div class="list">${S.projects.map(projectCard).join('') || '<p class="muted">No projects yet.</p>'}</div></div>`;
+   ${S.projects.length ? `<div class="box"><h2>Your projects</h2><div class="list">${S.projects.map(projectCard).join('')}</div></div>` : ''}`;
 }
 function vFamily() {
   const vc = S.viewChats;
   return `<div class="box"><h2>Your family</h2><div class="list">${S.members.map((m) => `<div class="item"><div class="row between"><b>${esc(m.name)}</b><span class="muted">${ROLE[m.role]}${m.age ? ', ' + m.age : ''}</span></div>
      <div class="muted">Username: ${esc(m.username)} · seen ${ago(m.last_seen)} · ${ptsOf(m.id)} pts</div>
-     ${m.id !== S.me.id ? `<div class="row" style="margin-top:6px"><button class="btn ghost sm" data-act="viewchats" data-id="${m.id}">AI chats</button><button class="btn ghost sm" data-act="resetpw" data-id="${m.id}">New PIN</button><button class="btn ghost sm" data-act="remove" data-id="${m.id}">Remove</button></div>` : ''}</div>`).join('')}</div></div>
-   ${vc ? `<div class="box"><div class="row between"><h2>${esc(M(vc.id).name)}'s AI chats</h2><button class="btn ghost sm" data-act="closechats">Close</button></div>
+     ${m.id !== S.me.id && S.status && !S.status.on.includes(m.id) ? '<div class="muted">Notifications not on yet. Open The Loop on their phone and tap “Turn on notifications”.</div>' : ''}
+     ${m.id !== S.me.id ? `<div class="row" style="margin-top:6px"><button class="btn ghost sm" data-act="sharelogin" data-id="${m.id}">Send link</button><button class="btn ghost sm" data-act="viewchats" data-id="${m.id}">AI chats</button><button class="btn ghost sm" data-act="resetpw" data-id="${m.id}">New PIN</button><button class="btn ghost sm" data-act="remove" data-id="${m.id}">Remove</button></div>` : ''}</div>`).join('')}</div></div>
+   ${vc ? `<div class="box" id="chats"><div class="row between"><h2>${esc(M(vc.id).name)}'s AI chats</h2><button class="btn ghost sm" data-act="closechats">Close</button></div>
      ${vc.threads.length ? vc.threads.map((t) => `<details class="item" ${vc.open === t.id ? 'open' : ''}><summary>${esc(t.title)} <span class="muted">· ${ago(t.created_at)}</span></summary><div class="chat">${(vc.msgs[t.id] || []).map((x) => `<div class="bubble ${x.role}" ${x.flagged ? 'style="outline:3px solid var(--acc)"' : ''}>${esc(x.content)}</div>`).join('')}</div></details>`).join('') : '<p class="muted">No AI chats yet.</p>'}</div>` : ''}
-   <div class="box"><h2>Add someone</h2><p class="muted">Pick a simple username and a PIN of 6+ characters, then tell them in person.</p>
-    <label class="f" for="aName">Name they go by</label><input id="aName" placeholder="e.g. Sam or Nana">
-    <label class="f" for="aUser">Username</label><input id="aUser" autocapitalize="none" placeholder="e.g. sam">
-    <label class="f" for="aPw">PIN or password</label><input id="aPw" placeholder="6+ characters">
-    <div class="row" style="margin-top:8px"><select id="aRole" style="flex:1">${Object.keys(ROLE).map((k) => `<option value="${k}" ${k === 'child' ? 'selected' : ''}>${ROLE[k]}</option>`).join('')}</select><input id="aAge" type="number" min="1" max="120" placeholder="Age" style="flex:1"></div>
-    <button class="btn acc" style="margin-top:10px" data-act="addmember">Add to family</button></div>`;
+   <div class="box" id="addOne"><h2>Add someone</h2>
+    ${S.newLogin ? `<div class="item"><b>${esc(S.newLogin.name)} is ready to sign in</b><p style="margin:6px 0">Username: <b>${esc(S.newLogin.username)}</b>. Tell them their PIN yourself.</p><button class="btn acc" data-act="sharelogin" data-id="${S.newLogin.id}">Send them the link</button></div>` : ''}
+    <label class="f" for="aName">Name they go by</label><input id="aName" maxlength="40" placeholder="e.g. Sam or Nana">
+    <label class="f" for="aRole">They are a</label><div class="row"><select id="aRole" style="flex:1">${Object.keys(ROLE).map((k) => `<option value="${k}" ${k === 'child' ? 'selected' : ''}>${ROLE[k]}</option>`).join('')}</select><input id="aAge" type="number" min="1" max="120" placeholder="Age" aria-label="Age" style="flex:1"></div>
+    <label class="f" for="aUser">Username to sign in with</label><input id="aUser" autocapitalize="none" maxlength="30" placeholder="Fills in from their name">
+    <label class="f" for="aPw">PIN (6 or more numbers or letters)</label><input id="aPw" autocomplete="off" placeholder="Something they'll remember">
+    <button class="btn acc" style="margin-top:10px" data-act="addmember">Add to family</button></div>
+   ${S.status?.code ? `<div class="box"><h2>Invite another family to try it</h2><p class="muted">They get their own private space. They can't see your family and you can't see theirs. Their AI use goes on your bill.</p><p>Family code: <b>${esc(S.status.code)}</b></p><button class="btn" data-act="invite">Send an invite</button></div>` : ''}`;
 }
 
 /* ---------- member views ---------- */
@@ -415,22 +463,13 @@ function vToday() {
   const projs = S.projects.filter((p) => p.status !== 'done' && (p.roles || []).some((r) => r.member === S.me.id));
   const gone = sorted(), news = S.replies.filter((x) => x.author !== S.me.id && new Date(x.created_at) > Date.now() - 7 * DAY && !gone.includes(x.id) && S.posts.some((p) => p.id === x.post_id && p.from_member === S.me.id))
     .map((x) => ({ go: `post/${x.post_id}`, seen: x.id, tone: 'win', title: `${M(x.author).name} replied to you`, text: x.text.slice(0, 110) }));
-  return `${news.length ? `<div class="box"><h2>New for you</h2><div class="list">${news.map(goRow).join('')}</div></div>` : ''}
+  return `${askBox()}${startCard()}${news.length ? `<div class="box"><h2>New for you</h2><div class="list">${news.map(goRow).join('')}</div></div>` : ''}
    <div class="box"><div class="row between"><h2>${little() ? 'Your jobs' : 'Your challenges'}</h2><span class="pts" style="font-size:22px">${ptsOf(S.me.id)} pts</span></div>
    ${little() ? '<p class="muted">Ask a grown-up to help you tick them off.</p>' : ''}
-   <div class="list">${open.map((c) => challengeCard(c, true)).join('') || '<p class="muted">Nothing new right now. Got an idea? Post it in Share.</p>'}</div></div>
+   <div class="list">${open.map((c) => challengeCard(c, true)).join('') || '<p class="muted">Nothing new right now. Tell the family something on the Wall.</p>'}</div></div>
+   ${questionCard()}
    ${projs.length ? `<div class="box"><h2>Your projects</h2><div class="list">${projs.map(projectCard).join('')}</div></div>` : ''}
    ${done.length ? `<div class="box"><h2>Done</h2><div class="list">${done.map((c) => challengeCard(c, true)).join('')}</div></div>` : ''}`;
-}
-function vShare() {
-  const mine = S.posts.filter((p) => p.from_member === S.me.id);
-  return `<div class="box"><h2>${little() ? 'Tell the family' : 'Post something'}</h2>
-   <div class="row" role="radiogroup" aria-label="Kind">${['problem', 'idea', 'win'].map((k, i) => `<label class="tag ${k}" style="padding:8px 12px;cursor:pointer"><input type="radio" name="kind" value="${k}" ${i === 0 ? 'checked' : ''} style="width:auto;margin-right:6px">${KIND[k]}</label>`).join('')}</div>
-   <textarea id="postIn" style="margin-top:10px" maxlength="2000" placeholder="What's going on?"></textarea>
-   <label class="f" for="shareSel">Who can see it</label>
-   <select id="shareSel"><option value="parents">${esc(parentNames())}</option><option value="family">The whole family</option><option value="private">Just me (a note to myself)</option></select>
-   <div class="row" style="margin-top:8px"><button class="btn acc" data-act="post">Post</button></div></div>
-   <div class="box"><h2>Your posts</h2><div class="list">${mine.map((p) => postCard(p)).join('') || '<p class="muted">Nothing yet.</p>'}</div></div>`;
 }
 function vAI() {
   const w = S.whatif;
@@ -447,28 +486,35 @@ function vAI() {
     <div class="row" style="margin-top:8px"><button class="btn acc" data-act="send">Send</button>${S.thread && S.chat.length >= 2 ? `<button class="btn ghost" data-act="story">Make a “How we did it” card</button>` : ''}</div></div>`;
 }
 function vWall() {
-  const fam = S.posts.filter((p) => p.share === 'family');
-  return `<div class="box"><div class="row between"><h2>How we did it</h2><button class="btn ghost sm" data-act="togglestory">Add one</button></div>
-   <p class="muted">The steps behind what we made, so everyone can see how it's done.</p>
+  const seen = S.posts.filter((p) => p.kind !== 'answer' || p.id === S.openPost), waits = (p) => p.kind === 'problem' && p.from_member !== S.me.id && !S.replies.some((x) => x.post_id === p.id && x.author !== p.from_member);
+  const list = [...seen].sort((a, b) => waits(b) - waits(a)), at = Math.max(20, list.findIndex((p) => p.id === S.openPost) + 1);
+  return `<div class="box"><h2>${little() ? 'Tell the family' : 'Share something'}</h2>
+   <div class="row" role="radiogroup" aria-label="What is it?">${['win', 'idea', 'problem'].map((k, i) => `<label class="tag ${k} pick"><input type="radio" name="kind" value="${k}" ${i === 0 ? 'checked' : ''}>${KIND[k]}</label>`).join('')}</div>
+   <textarea id="postIn" style="margin-top:10px" maxlength="2000" aria-label="What's going on?" placeholder="What's going on?"></textarea>
+   <label class="f" for="shareSel">Who can see it</label>
+   <select id="shareSel"><option value="family">The whole family</option><option value="parents">${isParent() ? 'Just parents' : esc(parentNames())}</option><option value="private">Just me (a note to myself)</option></select>
+   <div class="row" style="margin-top:8px"><button class="btn acc" data-act="post">Share</button></div></div>
+   <div class="box"><h2>What's been shared</h2><div class="list">${list.slice(0, at).map(postCard).join('') || '<p class="muted">Nothing yet. Be the first.</p>'}</div></div>
+   <div class="box"><div class="row between"><h2>How we did it</h2><button class="btn ghost sm" data-act="togglestory">Add one</button></div>
+   <p class="muted">The steps behind something you made or solved.</p>
    <div id="storyForm" hidden><label class="f" for="stT">What did you make or solve?</label><input id="stT" maxlength="120">
-    <label class="f" for="stS">Steps (one per line)</label><textarea id="stS" placeholder="Asked AI to…&#10;Changed it so…&#10;Tested it on…"></textarea>
-    <label class="f" for="stR">Result</label><input id="stR" maxlength="1000"><button class="btn acc" style="margin-top:8px" data-act="savestory">Post to the wall</button></div>
-   <div class="list">${S.stories.map(storyCard).join('') || '<p class="muted">No cards yet. Finish an AI chat and tap “Make a How we did it card”.</p>'}</div></div>
-   <div class="box"><h2>Family projects</h2><div class="list">${S.projects.map(projectCard).join('') || '<p class="muted">None yet.</p>'}</div></div>
-   <div class="box"><h2>Shared with everyone</h2><div class="list">${fam.map((p) => postCard(p, { replyBox: true })).join('') || '<p class="muted">Nothing yet.</p>'}</div></div>`;
+    <label class="f" for="stS">Steps (one per line)</label><textarea id="stS" placeholder="First I…&#10;Then I…"></textarea>
+    <label class="f" for="stR">Result</label><input id="stR" maxlength="1000"><button class="btn acc" style="margin-top:8px" data-act="savestory">Share it</button></div>
+   <div class="list">${S.stories.map(storyCard).join('')}</div></div>`;
 }
 function vMe() {
   const it = S.me.interests || {};
-  return `<div class="box"><h2>${little() ? 'Things I like' : 'What I\'m into'}</h2><p class="muted">Tap once: I love it. Tap again: I'd like to try it. Again to clear. Challenges are picked from these.</p>
+  const st = pushState();
+  return `<div class="box" id="likes"><h2>${little() ? 'Things I like' : 'What I\'m into'}</h2><p class="muted">Tap once: I love it. Tap again: I'd like to try it. Again to clear. Challenges are picked from these.</p>
    <div class="chips">${TOPICS.map((k) => { const v = it[k] || ''; return `<button class="chip ${v}" data-act="topic" data-k="${esc(k)}" aria-label="${esc(k)}: ${v === 'love' ? 'love it' : v === 'curious' ? 'want to try' : 'not set'}">${v === 'curious' ? '? ' : ''}${esc(k)}</button>`; }).join('')}</div></div>
    <div class="box"><h2>Notifications</h2>
-    <p class="muted">${pushSupported() && Notification.permission === 'granted' ? 'Allowed on this phone.' : isIOS && !standalone() ? 'Add The Loop to your Home Screen to get notifications.' : 'Not switched on for this phone yet.'}</p>
+    <p class="muted">${st === 'on' ? 'On for this phone.' : PUSH_HELP[st]}</p>
     <label class="row" style="margin:8px 0"><input type="checkbox" id="nOn" ${S.me.notify !== false ? 'checked' : ''} style="width:22px;height:22px"> Send me notifications</label>
-    <div class="row"><span>Quiet from</span><select id="qS" style="width:auto">${[...Array(24).keys()].map((h) => `<option value="${h}" ${h === (S.me.quiet_start ?? 21) ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select>
+    <p class="muted" style="margin:0 0 6px">You'll hear when someone sets you something, replies, or shares a win. At most one friendly reminder a day. Anything in your quiet time waits until it ends.</p><div class="row"><span>Quiet from</span><select id="qS" style="width:auto">${[...Array(24).keys()].map((h) => `<option value="${h}" ${h === (S.me.quiet_start ?? 21) ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select>
      <span>to</span><select id="qE" style="width:auto">${[...Array(24).keys()].map((h) => `<option value="${h}" ${h === (S.me.quiet_end ?? 7) ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select></div>
-    <div class="row" style="margin-top:10px">${pushSupported() && Notification.permission !== 'granted' ? '<button class="btn acc" data-act="pushon">Turn on for this phone</button>' : ''}<button class="btn" data-act="savenotif">Save</button><button class="btn ghost" data-act="pushtest">Send me a test</button></div></div>
+    <div class="row" style="margin-top:10px">${st === 'ask' ? '<button class="btn acc" data-act="pushon">Turn on for this phone</button>' : ''}<button class="btn" data-act="savenotif">Save</button><button class="btn ghost" data-act="pushtest">Send me a test</button></div></div>
    <div class="box"><h2>Change my password or PIN</h2><input id="newPw" type="password" autocomplete="new-password" placeholder="6+ characters"><button class="btn" style="margin-top:8px" data-act="mypw">Save</button></div>
-   <div class="box"><button class="btn ghost" data-act="signout">Sign out</button><p class="muted">To add The Loop to your home screen: on iPhone tap Share then “Add to Home Screen”; on Android tap ⋮ then “Add to Home screen”.</p></div>`;
+   <div class="box"><button class="btn ghost" data-act="signout">Sign out</button><p class="muted">${standalone() ? '' : 'To add The Loop to your home screen: on iPhone tap Share then “Add to Home Screen”; on Android tap ⋮ then “Add to Home screen”.'}</p></div>`;
 }
 
 /* ---------- actions ---------- */
@@ -486,7 +532,15 @@ const val = (sel) => ($(sel)?.value || '').trim();
 const actions = {
   async done(b) { const c = S.challenges.find((x) => x.id === b.dataset.id); const note = $(`[data-note="${c.id}"]`)?.value.trim() || null;
     const { error } = await sb.from('challenges').update({ status: 'done', note, done_at: new Date().toISOString() }).eq('id', c.id);
-    if (error) throw error; toast(`+${c.pts} points!`); await refresh(); },
+    if (error) throw error; notify('done', c.id); toast(`+${c.pts} points!`); await refresh(); },
+  async answer() { const text = val('#qIn'); if (!text) return toast('Write your answer first'); const { error } = await sb.from('posts').insert({ kind: 'answer', text, share: 'family', question: todaysQuestion() }); if (error) throw error; $('#qIn').value = ''; await refresh(true); },
+  openreply(b) { S.openPost = b.dataset.id; S.focus = `post-${b.dataset.id}`; const back = holdFields(); render(); const on = document.activeElement; back(); on?.focus?.({ preventScroll: true }); },
+  async quick(b) { const { data, error } = await sb.from('replies').insert({ post_id: b.dataset.id, text: b.dataset.t }).select('id').single(); if (error) throw error; notify('reply', data.id); toast('Sent'); await refresh(true); },
+  async delpost(b) { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; setTimeout(() => { b.textContent = 'Tap again to delete'; }); return; } const { error } = await sb.from('posts').delete().eq('id', b.dataset.id); if (error) throw error; await refresh(true); },
+  snooze(b) { lsSet(`loop.snooze.${b.dataset.k}.${S.me.id}`, String(Date.now())); render(true); },
+  async install() { const i = installer; installer = null; await i.prompt(); render(true); },
+  async sharelogin(b) { const m = M(b.dataset.id); await send(`${m.name}, here's The Loop, our family app: ${HOME}#join/${m.username}\n\nYour username is ${m.username}. Ask me for your PIN.`); },
+  async invite() { await send(`Come and try The Loop, a private app for families: ${HOME}#newfamily\n\nYour family code is ${S.status.code}.`); },
   async undone(b) { const { error } = await sb.from('challenges').update({ status: 'open', done_at: null }).eq('id', b.dataset.id); if (error) throw error; toast('Back on your list'); await refresh(true); },
   sorted(b) { markSorted(b.dataset.key); render(true); },
   talk(b) { talk(b); },
@@ -504,7 +558,7 @@ const actions = {
     const kind = document.querySelector('input[name=kind]:checked')?.value || 'idea';
     const { data: np, error } = await sb.from('posts').insert({ kind, text, share: val('#shareSel') || 'parents' }).select('id').single(); if (error) throw error; notify('post', np.id); toast('Posted'); await refresh(); },
   async reply(b) { const ta = $(`[data-rt="${b.dataset.id}"]`), text = ta.value.trim(); if (!text) return;
-    const { data: nr, error } = await sb.from('replies').insert({ post_id: b.dataset.id, text, with_ai: ta.dataset.ai === '1' }).select('id').single(); if (error) throw error; notify('reply', nr.id); ta.value = ''; ta.dataset.ai = ''; toast('Reply sent'); await refresh(true); },
+    const { data: nr, error } = await sb.from('replies').insert({ post_id: b.dataset.id, text, with_ai: ta.dataset.ai === '1' }).select('id').single(); if (error) throw error; notify('reply', nr.id); S.openPost = null; ta.value = ''; ta.dataset.ai = ''; toast('Reply sent'); await refresh(true); },
   async draft(b) { const ta = $(`[data-rt="${b.dataset.id}"]`); const j = await fn('draft_reply', { post_id: b.dataset.id }); ta.value = j.reply || ''; ta.dataset.ai = '1'; ta.focus(); },
   async starters() { const j = await fn('starters'); $('#startOut').innerHTML = `<ul>${(j.starters || []).map((s) => `<li style="margin:6px 0"><b>${esc(s.who)}:</b> “${esc(s.line)}”</li>`).join('')}</ul>`; },
   async coach() { const text = val('#coachIn'); if (!text) return toast('Type what\'s on your mind first'); const j = await fn('coach', { text }); addDrafts(j.challenges); },
@@ -545,15 +599,18 @@ const actions = {
     if (!v) it[k] = 'love'; else if (v === 'love') it[k] = 'curious'; else delete it[k];
     S.me.interests = it; render(true); const { error } = await sb.from('members').update({ interests: it }).eq('id', S.me.id); if (error) throw error; },
   async pushon() { await enablePush(); render(true); },
-  skippush() { lsSet('loop.push.skip.' + S.me.id, '1'); render(true); },
   async savenotif() { const upd = { notify: $('#nOn').checked, quiet_start: +$('#qS').value, quiet_end: +$('#qE').value };
     const { error } = await sb.from('members').update(upd).eq('id', S.me.id); if (error) throw error; Object.assign(S.me, upd); toast('Saved'); },
   async pushtest() { if (pushSupported() && Notification.permission === 'granted') await subscribePush().catch(() => {}); const j = await fn('push_test'); toast(j.sent ? 'Sent — check your notifications' : 'Nothing sent. Turn notifications on for this phone first.'); },
   async mypw() { const p = val('#newPw'); if (p.length < 6) return toast('At least 6 characters'); const { error } = await sb.auth.updateUser({ password: p }); if (error) throw error; toast('Saved'); $('#newPw').value = ''; },
-  async signout() { await sb.auth.signOut(); S = { ...S, me: null, tab: null, drafts: [], chat: [], thread: null, threads: [], flagged: [], viewChats: null, whatif: null, plan: null, setFor: null, ask: { text: '', reply: '', actions: [], busy: false } }; loginView(); },
+  async signout() { // A shared phone mustn't keep getting the last person's messages.
+    try { const sub = await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription(); if (sub) { await fn('push_unsubscribe', { endpoint: sub.endpoint }); await sub.unsubscribe(); lsSet('loop.push.' + S.me.id, 'off'); } } catch {}
+    await sb.auth.signOut(); S = { ...S, me: null, tab: null, drafts: [], chat: [], thread: null, threads: [], flagged: [], viewChats: null, whatif: null, plan: null, setFor: null, openPost: null, status: null, newLogin: null, ask: { text: '', reply: '', actions: [], busy: false } }; loginView(); },
   async addmember() { const name = val('#aName'), username = val('#aUser').toLowerCase(), password = val('#aPw');
-    if (!name || !username || password.length < 6) return toast('Fill in name, username and a 6+ character PIN');
-    await fn('add_member', { name, username, password, role: val('#aRole'), age: val('#aAge') || null }); toast(`${name} added. Username: ${username}`); await refresh(); },
+    if (!name) return toast('Add their name first'); if (!/^[a-z0-9_-]{2,30}$/.test(username)) return toast('Username: 2 or more letters or numbers, no spaces'); if (password.length < 6) return toast('The PIN needs at least 6 numbers or letters');
+    try { await fn('add_member', { name, username, password, role: val('#aRole'), age: val('#aAge') || null }); }
+    catch (e) { if (!/taken/.test(e.message)) throw e; const next = username.replace(/\d+$/, '').slice(0, 27) + (10 + Math.floor(Math.random() * 90)); $('#aUser').value = next; userTyped = true; throw new Error(`Someone already has “${username}”. Try “${next}”.`); }
+    userTyped = false; await load(); S.newLogin = S.members.find((m) => m.username === username) || null; S.focus = 'addOne'; render(); toast(`${name} added`); },
   async resetpw(b) { const box = b.closest('.item'); if (box.querySelector('.pwrow')) return;
     box.insertAdjacentHTML('beforeend', `<div class="row pwrow" style="margin-top:6px"><input placeholder="New PIN (6+)" style="flex:1" data-pw="${b.dataset.id}"><button class="btn sm" data-act="savepw" data-id="${b.dataset.id}">Save</button></div>`); },
   async savepw(b) { const v = $(`[data-pw="${b.dataset.id}"]`).value.trim(); await fn('reset_password', { member_id: b.dataset.id, password: v }); toast(`New PIN saved for ${M(b.dataset.id).name}`); render(); },
@@ -565,9 +622,14 @@ const actions = {
     const { data: msgs } = await sb.from('ai_messages').select('*').eq('member_id', id).order('created_at').limit(600);
     const by = {}; (msgs || []).forEach((m) => (by[m.thread_id] = by[m.thread_id] || []).push(m));
     const flaggedThread = (msgs || []).find((m) => m.flagged)?.thread_id;
-    S.viewChats = { id, threads: threads || [], msgs: by, open: flaggedThread }; S.tab = 'family'; render(); },
+    S.viewChats = { id, threads: threads || [], msgs: by, open: flaggedThread }; S.tab = 'family'; S.focus = 'chats'; render(); },
   closechats() { S.viewChats = null; render(); },
 };
+let userTyped = false;
+async function send(text) {
+  if (navigator.share) { try { return await navigator.share({ text }); } catch (e) { if (e.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(text); toast('Copied. Paste it into a message.'); } catch { toast(text); }
+}
 const reword = (x, i) => { const w = $(`#askw${i}`)?.value.trim(); return w === undefined ? x : x.type === 'set_challenge' ? { ...x, title: w || x.title } : { ...x, text: w }; };
 function addDrafts(list) {
   (list || []).forEach((c) => S.drafts.push({ to: c.to, title: String(c.title || '').slice(0, 200), why: String(c.why || '').slice(0, 300), level: LV[c.level] ? c.level : 'stretch', pts: Math.max(5, Math.min(50, +c.pts || 20)) }));
@@ -588,9 +650,15 @@ document.addEventListener('click', (e) => {
   const a = actions[b.dataset.act]; if (a) b.dataset.act === 'talk' ? a(b) : busy(b, async () => a(b));
 });
 document.addEventListener('submit', (e) => { if (e.target.id === 'askF') { e.preventDefault(); askSend($('#askIn').value); } });
-document.addEventListener('input', (e) => { if (e.target.id === 'askIn') S.ask.text = e.target.value; });
-document.addEventListener('keydown', (e) => { if (e.target.id === 'askIn' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); askSend(e.target.value); } });
+document.addEventListener('input', (e) => { const t = e.target;
+  if (t.id === 'askIn') S.ask.text = t.value;
+  if (t.id === 'aUser') userTyped = !!t.value;
+  if (t.id === 'aName' && !userTyped) $('#aUser').value = t.value.normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 30);
+});
+document.addEventListener('keydown', (e) => { if (e.target.id === 'qIn' && e.key === 'Enter') { e.preventDefault(); return $('[data-act=answer]')?.click(); }
+  if (e.target.id === 'askIn' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); askSend(e.target.value); } });
 document.addEventListener('change', (e) => {
+  if (e.target.name === 'kind') $('#shareSel').value = e.target.value === 'problem' ? 'parents' : 'family';
   const b = e.target.closest('input[data-act="role"]'); if (b) busy(null, () => actions.role(b));
 });
 

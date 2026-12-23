@@ -38,7 +38,7 @@ label.f{display:block;font-weight:700;font-size:14px;margin:10px 0 4px}
 .chip{border:2px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;padding:7px 13px;min-height:40px;font:600 15px Nunito,sans-serif;cursor:pointer}
 .chip.love{background:var(--acc);border-color:var(--acc);color:#fff}.chip.curious{border-color:var(--sky);border-style:dashed;color:var(--sky)}
 nav.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:2px solid var(--line);display:flex;overflow-x:auto;padding:6px 6px calc(6px + env(safe-area-inset-bottom));z-index:5}
-nav.tabs button{flex:1 0 64px;background:none;border:0;color:var(--soft);font:700 12px Nunito,sans-serif;padding:6px 4px;min-height:52px;border-radius:12px;cursor:pointer}
+nav.tabs button{flex:1 1 0;background:none;border:0;color:var(--soft);font:700 12px Nunito,sans-serif;padding:6px 4px;min-height:52px;border-radius:12px;cursor:pointer}
 nav.tabs button svg{display:block;margin:0 auto 2px;width:24px;height:24px}
 nav.tabs button[aria-current=page]{color:var(--acc);background:var(--card)}
 .bubble{padding:10px 14px;border-radius:16px;max-width:88%;white-space:pre-wrap}
@@ -65,3 +65,10 @@ details summary{cursor:pointer;font-weight:700}
 .gorow.problem{border-color:var(--acc)}
 .gorow .gook{flex:none;padding:0 14px;border-left:2px solid var(--line);color:var(--soft);font-size:14px;font-weight:700}
 .fold{margin-top:12px}.fold summary{min-height:44px;display:flex;align-items:center}.fold summary::before{content:"+";font-size:20px;width:22px;color:var(--acc)}.fold[open] summary::before{content:"–"}
+.mebtn{display:flex;align-items:center;gap:6px;min-height:44px;padding:6px 14px;border:2px solid rgba(255,255,255,.7);border-radius:999px;background:none;color:#fff;font:700 15px Nunito,sans-serif;cursor:pointer}
+.mebtn svg{width:20px;height:20px}.mebtn[aria-current=page]{background:#fff;color:#c2361a}
+.start{border:2px solid var(--sky)}
+.pick{display:flex;align-items:center;gap:6px;padding:8px 12px;min-height:44px;cursor:pointer;font-size:15px}.pick input{width:auto}
+.tag.answer{background:#fff0c9;color:#6d4b00}
+.gorow button.gomain{min-height:60px}
+.big .gorow button,.big textarea,.big input,.big select{font-size:19px}.big .muted,.big .gomain span{font-size:17px}
