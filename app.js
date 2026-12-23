@@ -189,7 +189,9 @@ async function boot() {
   sb.from('members').update({ last_seen: new Date().toISOString() }).eq('id', S.me.id).then(() => {});
   if (!S.questions.length) S.questions = await fetch('questions.json').then((x) => x.json()).catch(() => []);
   S.tab = S.tab || 'home';
-  openHash();
+  const link = location.hash.slice(1);
+  S.welcome = !lsGet(WELCOME + S.me.id) && !link.startsWith('chats/'); // a worry about a child never waits
+  if (S.welcome) render(); else openHash();
   if (pushSupported() && Notification.permission === 'granted' && S.me.notify !== false) subscribePush().then(() => render(true)).catch(() => {});
 }
 async function refresh(keep) { await load(); render(keep); }
@@ -214,7 +216,7 @@ function go(where) {
   render();
   if (!S.focus && !where?.includes?.('/')) scrollTo({ top: 0 });
 }
-window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (S.me && h) refresh().catch(() => {}).then(openHash); });
+window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (S.me && h.startsWith('chats/')) S.welcome = false; if (S.me && h && !S.welcome) refresh().catch(() => {}).then(openHash); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me) refresh(true).catch(() => {}); });
 
 /* Things already dealt with on this phone, so they don't come back. */
@@ -231,6 +233,22 @@ function holdFields() {
   };
 }
 
+/* Shown once to everyone on each phone. Change the key to show it again after a big update. */
+const WELCOME = 'loop.welcome.2026-12.';
+function vWelcome() {
+  const st = pushState(), old = new Date(S.me.created_at) < new Date('2026-12-24');
+  const what = isParent()
+    ? ['See who needs you, first thing', 'Set challenges yourself or with the coach', 'Say or type what you want done', 'Answer one family question a day']
+    : little() ? ['Do your jobs and win points', 'Tell the family your news', 'Answer the family question']
+      : ['Take on challenges and earn points', 'Share a win, an idea or ask for a hand', 'Say or type what you want done', 'Answer one family question a day'];
+  return `<div class="hero"><h1>${old ? 'The Loop\'s been updated' : 'Welcome to The Loop'}</h1><p>Hi ${esc(S.me.name)}. ${old ? 'Same idea, easier to use. Your points and posts are all still here.' : 'It\'s your family\'s own place.'}</p></div>
+   <div class="login ${big() ? 'big' : ''}"><h2>What you can do</h2><ul class="ticks">${what.map((x) => `<li>${x}</li>`).join('')}</ul>
+   <div class="box start bell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 0 0 4 0"/></svg>
+    <h2>${st === 'on' ? 'Notifications are on' : 'Turn on notifications'}</h2><p>${st === 'on' ? 'You\'ll hear when someone sets you a challenge or replies.' : PUSH_HELP[st]}</p>
+    ${st === 'ask' ? '<button class="btn acc" style="width:100%" data-act="pushon">Turn on notifications</button>' : ''}</div>
+   <button class="btn ${st === 'ask' ? 'ghost' : 'acc'}" style="width:100%" data-act="welcomed">${st === 'ask' ? 'Not now, take me in' : 'Take me in'}</button></div>`;
+}
+
 /* ---------- shell ---------- */
 function tabs() {
   return isParent()
@@ -238,6 +256,7 @@ function tabs() {
     : [['home', 'Home', 'home'], ['wall', 'Wall', 'wall'], ['ai', 'Ask AI', 'chat'], ['me', 'Me', 'me']];
 }
 function render(keep) {
+  if (S.welcome) { app.innerHTML = vWelcome(); return; }
   const putBack = keep === true ? holdFields() : null;
   const t = tabs(), views = { home: isParent() ? vDigest : vToday, challenges: vCoach, wall: vWall, ai: vAI, family: vFamily, me: vMe };
   if (!(S.tab === 'me' || t.some((x) => x[0] === S.tab))) S.tab = 'home';
@@ -492,7 +511,7 @@ function vWall() {
    <div class="row" role="radiogroup" aria-label="What is it?">${['win', 'idea', 'problem'].map((k, i) => `<label class="tag ${k} pick"><input type="radio" name="kind" value="${k}" ${i === 0 ? 'checked' : ''}>${KIND[k]}</label>`).join('')}</div>
    <textarea id="postIn" style="margin-top:10px" maxlength="2000" aria-label="What's going on?" placeholder="What's going on?"></textarea>
    <label class="f" for="shareSel">Who can see it</label>
-   <select id="shareSel"><option value="family">The whole family</option><option value="parents">${isParent() ? 'Just parents' : esc(parentNames())}</option><option value="private">Just me (a note to myself)</option></select>
+   <select id="shareSel"><option value="parents">${isParent() ? 'Just parents' : esc(parentNames())}</option><option value="family" ${isParent() ? 'selected' : ''}>The whole family</option><option value="private">Just me (a note to myself)</option></select>
    <div class="row" style="margin-top:8px"><button class="btn acc" data-act="post">Share</button></div></div>
    <div class="box"><h2>What's been shared</h2><div class="list">${list.slice(0, at).map(postCard).join('') || '<p class="muted">Nothing yet. Be the first.</p>'}</div></div>
    <div class="box"><div class="row between"><h2>How we did it</h2><button class="btn ghost sm" data-act="togglestory">Add one</button></div>
@@ -598,12 +617,13 @@ const actions = {
   async topic(b) { const it = { ...(S.me.interests || {}) }, k = b.dataset.k, v = it[k];
     if (!v) it[k] = 'love'; else if (v === 'love') it[k] = 'curious'; else delete it[k];
     S.me.interests = it; render(true); const { error } = await sb.from('members').update({ interests: it }).eq('id', S.me.id); if (error) throw error; },
+  welcomed() { lsSet(WELCOME + S.me.id, '1'); S.welcome = false; openHash(); },
   async pushon() { await enablePush(); render(true); },
   async savenotif() { const upd = { notify: $('#nOn').checked, quiet_start: +$('#qS').value, quiet_end: +$('#qE').value };
     const { error } = await sb.from('members').update(upd).eq('id', S.me.id); if (error) throw error; Object.assign(S.me, upd); toast('Saved'); },
   async pushtest() { if (pushSupported() && Notification.permission === 'granted') await subscribePush().catch(() => {}); const j = await fn('push_test'); toast(j.sent ? 'Sent — check your notifications' : 'Nothing sent. Turn notifications on for this phone first.'); },
   async mypw() { const p = val('#newPw'); if (p.length < 6) return toast('At least 6 characters'); const { error } = await sb.auth.updateUser({ password: p }); if (error) throw error; toast('Saved'); $('#newPw').value = ''; },
-  async signout() { // A shared phone mustn't keep getting the last person's messages.
+  async signout() { S.welcome = false; // A shared phone mustn't keep getting the last person's messages.
     try { const sub = await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription(); if (sub) { await fn('push_unsubscribe', { endpoint: sub.endpoint }); await sub.unsubscribe(); lsSet('loop.push.' + S.me.id, 'off'); } } catch {}
     await sb.auth.signOut(); S = { ...S, me: null, tab: null, drafts: [], chat: [], thread: null, threads: [], flagged: [], viewChats: null, whatif: null, plan: null, setFor: null, openPost: null, status: null, newLogin: null, ask: { text: '', reply: '', actions: [], busy: false } }; loginView(); },
   async addmember() { const name = val('#aName'), username = val('#aUser').toLowerCase(), password = val('#aPw');
@@ -658,7 +678,6 @@ document.addEventListener('input', (e) => { const t = e.target;
 document.addEventListener('keydown', (e) => { if (e.target.id === 'qIn' && e.key === 'Enter') { e.preventDefault(); return $('[data-act=answer]')?.click(); }
   if (e.target.id === 'askIn' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); askSend(e.target.value); } });
 document.addEventListener('change', (e) => {
-  if (e.target.name === 'kind') $('#shareSel').value = e.target.value === 'problem' ? 'parents' : 'family';
   const b = e.target.closest('input[data-act="role"]'); if (b) busy(null, () => actions.role(b));
 });
 
