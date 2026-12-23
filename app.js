@@ -81,19 +81,21 @@ let installer = null;
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installer = e; if (S.me) render(true); });
 addEventListener('appinstalled', () => { installer = null; if (S.me) render(true); });
 const DAYS_OFF = 3, snoozed = (k) => Date.now() - (+lsGet(`loop.snooze.${k}.${S.me.id}`) || 0) < DAYS_OFF * DAY;
-/* First things to do. Goes away by itself once they're done. */
+/* First things to do, ticked off as they go. Goes away by itself once they're all done. */
 function startCard() {
   const st = pushState(), likes = Object.keys(S.me.interests || {}).length, steps = [];
   if (isParent()) {
     steps.push({ done: S.members.length > 1, title: 'Add your family', text: 'Give each person a username and PIN.', go: 'family/addOne' });
     steps.push({ done: S.challenges.length > 0, title: 'Set the first challenge', text: 'Write your own, or let the coach suggest some.', go: 'coach' });
   } else if (!little()) steps.push({ done: likes >= 3, title: 'Pick 3 things you like', text: 'So your challenges suit you.', go: 'me/likes' });
-  if (st !== 'none') steps.push({ done: st === 'on', title: 'Turn on notifications', text: PUSH_HELP[st] || '', act: st === 'ask' ? 'pushon' : '' });
+  if (st !== 'none') steps.push({ done: st === 'on', title: st === 'on' ? 'Notifications are on' : 'Turn on notifications', text: PUSH_HELP[st] || '', act: st === 'ask' ? 'pushon' : '' });
+  if (S.members.length > 1 && todaysQuestion()) steps.push({ done: S.posts.some((p) => p.kind === 'answer' && p.from_member === S.me.id), title: 'Answer the family question', text: 'There\'s a new one every day.', go: 'question' });
   if (installer) steps.push({ done: false, title: 'Put The Loop on your home screen', text: 'So it opens like any other app.', act: 'install' });
   const left = steps.filter((x) => !x.done);
-  if (!left.length || snoozed('start')) return '';
-  return `<div class="box start"><div class="row between"><h2>${left.length === steps.length ? 'Get started' : 'Nearly there'}</h2><button class="btn ghost sm" data-act="snooze" data-k="start">Later</button></div>
-   <div class="list">${left.map((x) => `<div class="gorow">${x.go || x.act ? `<button class="gomain" ${x.go ? `data-go="${x.go}"` : `data-act="${x.act}"`}><b>${x.title}</b><span>${esc(x.text)}</span></button>` : `<div class="gomain"><b>${x.title}</b><span>${esc(x.text)}</span></div>`}</div>`).join('')}</div></div>`;
+  if (!left.length || snoozed('steps')) return '';
+  return `<div class="box start"><div class="row between"><h2>Get started</h2><button class="btn ghost sm" data-act="snooze" data-k="steps">Later</button></div>
+   <p class="muted">${steps.length - left.length} of ${steps.length} done</p>
+   <div class="list">${steps.map((x) => x.done ? `<div class="stepdone">${x.title}<span class="sr"> (done)</span></div>` : `<div class="gorow">${x.go || x.act ? `<button class="gomain" ${x.go ? `data-go="${x.go}"` : `data-act="${x.act}"`}><b>${x.title}</b><span>${esc(x.text)}</span></button>` : `<div class="gomain"><b>${x.title}</b><span>${esc(x.text)}</span></div>`}</div>`).join('')}</div></div>`;
 }
 const notify = (event, id) => { if (id) fn('notify', { event, id }, 'loop-notify').catch(() => {}); };
 
@@ -234,7 +236,7 @@ function holdFields() {
 }
 
 /* Shown once to everyone on each phone. Change the key to show it again after a big update. */
-const WELCOME = 'loop.welcome.2026-12.';
+const WELCOME = 'loop.welcome.2026-12b.';
 function vWelcome() {
   const st = pushState(), old = new Date(S.me.created_at) < new Date('2026-12-24');
   const what = isParent()
@@ -246,7 +248,7 @@ function vWelcome() {
    <div class="box start bell"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 6 2 7 2 7H4s2-1 2-7M10 20a2 2 0 0 0 4 0"/></svg>
     <h2>${st === 'on' ? 'Notifications are on' : 'Turn on notifications'}</h2><p>${st === 'on' ? 'You\'ll hear when someone sets you a challenge or replies.' : PUSH_HELP[st]}</p>
     ${st === 'ask' ? '<button class="btn acc" style="width:100%" data-act="pushon">Turn on notifications</button>' : ''}</div>
-   <button class="btn ${st === 'ask' ? 'ghost' : 'acc'}" style="width:100%" data-act="welcomed">${st === 'ask' ? 'Not now, take me in' : 'Take me in'}</button></div>`;
+   <button class="btn ${st === 'ask' ? 'ghost' : 'acc'}" style="width:100%" data-act="welcomed">${st === 'ask' ? 'Not now, take me in' : 'Next'}</button></div>`;
 }
 
 /* ---------- shell ---------- */

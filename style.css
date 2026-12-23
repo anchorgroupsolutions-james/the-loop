@@ -74,3 +74,5 @@ details summary{cursor:pointer;font-weight:700}
 .big .gorow button,.big textarea,.big input,.big select{font-size:19px}.big .muted,.big .gomain span{font-size:17px}
 .ticks{margin:8px 0 18px;padding:0;list-style:none}.ticks li{padding:6px 0 6px 30px;position:relative}.ticks li::before{content:"✓";position:absolute;left:4px;color:var(--ok);font-weight:700}
 .bell{text-align:center}.bell svg{width:52px;height:52px;color:var(--acc)}.bell p{margin:0 0 14px}
+.stepdone{padding:8px 14px;color:var(--soft)}.stepdone::before{content:"✓";color:var(--ok);font-weight:700;margin-right:10px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
