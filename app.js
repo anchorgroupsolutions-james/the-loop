@@ -1,4 +1,4 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.4';
+const { createClient } = window.supabase; // vendor/supabase-2.49.4.js
 
 const SB_URL = 'https://ljcztrdbjiuiaosqrjfz.supabase.co';
 const SB_KEY = 'sb_publishable_08X_tUd_g_ET7tJS2z-dPA_FwUih44h';
@@ -29,9 +29,10 @@ const lvTag = (l) => `<span class="lv ${LV[l] ? l : 'comfy'}">${LV[l] || 'Comfy'
 const $ = (s) => document.querySelector(s);
 const app = $('#app');
 
-let S = { me: null, members: [], challenges: [], posts: [], replies: [], stories: [], projects: [], threads: [], flagged: [], drafts: [], tab: null, thread: null, chat: [], whatif: null, plan: null, viewChats: null, msg: '' };
+let S = { me: null, members: [], challenges: [], posts: [], replies: [], stories: [], projects: [], threads: [], flagged: [], drafts: [], tab: null, thread: null, chat: [], whatif: null, plan: null, viewChats: null, focus: null, ask: { text: '', reply: '', actions: [], busy: false } };
 const M = (id) => S.members.find((m) => m.id === id) || { name: 'Someone' };
 const isParent = () => S.me?.role === 'parent';
+const parentNames = () => S.members.filter((m) => m.role === 'parent').map((m) => m.name).join(' and ') || 'Your parents';
 const little = () => S.me?.age && S.me.age <= 7;
 const ptsOf = (id) => S.challenges.filter((c) => c.to_member === id && c.status === 'done').reduce((a, c) => a + c.pts, 0);
 
@@ -70,11 +71,11 @@ function pushBanner() {
 }
 const notify = (event, id) => { if (id) fn('notify', { event, id }).catch(() => {}); };
 
-async function fn(action, payload = {}) {
+async function fn(action, payload = {}, name = 'loop') {
   const { data } = await sb.auth.getSession();
   const h = { 'content-type': 'application/json', apikey: SB_KEY };
   if (data.session) h.Authorization = 'Bearer ' + data.session.access_token;
-  const r = await fetch(`${SB_URL}/functions/v1/loop`, { method: 'POST', headers: h, body: JSON.stringify({ action, ...payload }) });
+  const r = await fetch(`${SB_URL}/functions/v1/${name}`, { method: 'POST', headers: h, body: JSON.stringify({ action, ...payload }) });
   const j = await r.json().catch(() => ({ error: 'No answer from the server' }));
   if (!r.ok || j.error) throw new Error(j.error || 'Something went wrong');
   return j;
@@ -114,9 +115,9 @@ function setupView(err = '', needCode = false) {
   app.innerHTML = `<div class="hero"><h1>Set up The Loop</h1><p>Create your family and your own parent login.</p></div>
   <form class="login" id="setF">
    ${needCode ? `<label class="f" for="code">Family code</label><input id="code" autocapitalize="characters" placeholder="From the person who invited you" required>` : ''}
-   <label class="f" for="fam">Family name</label><input id="fam" placeholder="e.g. The Loop family" required>
+   <label class="f" for="fam">Family name</label><input id="fam" placeholder="e.g. The Taylors" required>
    <label class="f" for="nm">What the family calls you</label><input id="nm" placeholder="e.g. Dad" required>
-   <label class="f" for="u">Your username</label><input id="u" autocapitalize="none" placeholder="e.g. james" required>
+   <label class="f" for="u">Your username</label><input id="u" autocapitalize="none" placeholder="e.g. alex" required>
    <label class="f" for="p">Your password (6+ characters)</label><input id="p" type="password" autocomplete="new-password" minlength="6" required>
    <p class="err">${esc(err)}</p><button class="btn acc" style="width:100%">Create family</button>
    ${needCode ? `<button type="button" class="btn ghost" style="width:100%;margin-top:8px" id="back">Back to sign in</button>` : ''}</form>`;
@@ -134,7 +135,7 @@ function setupView(err = '', needCode = false) {
 
 /* ---------- data ---------- */
 async function load() {
-  const uid = (await sb.auth.getUser()).data.user?.id;
+  const uid = (await sb.auth.getSession()).data.session?.user.id;
   const [mem, ch, po, re, st, pr] = await Promise.all([
     sb.from('members').select('*').order('created_at'),
     sb.from('challenges').select('*').order('created_at', { ascending: false }).limit(400),
@@ -143,6 +144,8 @@ async function load() {
     sb.from('stories').select('*').order('created_at', { ascending: false }).limit(100),
     sb.from('projects').select('*').order('created_at', { ascending: false }).limit(50),
   ]);
+  // With no signal these come back as errors, not exceptions. Keep what's on screen.
+  const bad = [mem, ch, po, re, st, pr].find((x) => x.error); if (bad) throw bad.error;
   S.members = mem.data || []; S.me = S.members.find((m) => m.id === uid) || null;
   S.challenges = ch.data || []; S.posts = po.data || []; S.replies = re.data || []; S.stories = st.data || []; S.projects = pr.data || [];
   if (S.me && isParent()) {
@@ -152,45 +155,87 @@ async function load() {
   }
 }
 async function boot() {
-  try { await load(); } catch (e) { return loginView('Couldn\'t load your family. Check your signal and try again.'); }
+  try { await load(); } catch (e) { return offlineView(); }
   if (!S.me) { await sb.auth.signOut(); return loginView('This login isn\'t linked to a family.'); }
   sb.from('members').update({ last_seen: new Date().toISOString() }).eq('id', S.me.id).then(() => {});
-  const h = location.hash.slice(1); if (h) S.tab = h;
   S.tab = S.tab || (isParent() ? 'digest' : 'today');
-  render();
+  openHash();
   if (pushSupported() && Notification.permission === 'granted' && S.me.notify !== false) subscribePush().catch(() => {});
 }
-async function refresh() { await load(); render(); }
-window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (S.me && h && h !== S.tab) { S.tab = h; render(); } });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me) refresh().catch(() => {}); });
+async function refresh(keep) { await load(); render(keep); }
+function offlineView() {
+  app.innerHTML = `<div class="hero"><h1>The Loop</h1><p>Can't reach your family's page just now. You're still signed in.</p></div><div class="login"><button class="btn acc" style="width:100%" id="retry">Try again</button></div>`;
+  $('#retry').onclick = (e) => busy(e.target, boot);
+}
+/* Follow a notification's link once, so opening the same one again still works. */
+function openHash() { const h = location.hash.slice(1); if (h) history.replaceState(null, '', location.pathname); go(h); }
+/* Go to a tab, or straight to one thing: post/<id>, today/<id>, chats/<member id>, set/<member id>. */
+function go(where) {
+  const [place, id] = String(where || '').split('/');
+  S.focus = null;
+  if (place === 'chats' && id && isParent()) return actions.viewchats({ dataset: { id } });
+  if (place === 'post' && id) {
+    const p = S.posts.find((x) => x.id === id);
+    S.tab = !p ? tabs()[0][0] : p.from_member === S.me.id ? (isParent() ? 'wall' : 'share') : isParent() ? 'inbox' : 'wall';
+    S.focus = `post-${id}`;
+  } else if (place === 'today' && id) { S.tab = isParent() ? 'digest' : 'today'; S.focus = `ch-${id}`; }
+  else if (place === 'set' && id && isParent()) { S.tab = 'coach'; S.setFor = id; S.focus = 'setOne'; }
+  else if (place === 'home') S.tab = tabs()[0][0];
+  else if (place) S.tab = place;
+  if (S.tab === 'ai') loadThreads().then(() => render(true));
+  render();
+  if (!S.focus) scrollTo({ top: 0 });
+}
+window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (S.me && h) refresh().catch(() => {}).then(openHash); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me) refresh(true).catch(() => {}); });
+
+/* Things already dealt with on this phone, so they don't come back. */
+const sorted = () => { try { return JSON.parse(lsGet('loop.sorted.' + S.me.id)) || []; } catch { return []; } };
+const markSorted = (key) => lsSet('loop.sorted.' + S.me.id, JSON.stringify([...sorted().filter((k) => k !== key), key].slice(-300)));
+/* Half-typed words survive a redraw. */
+const fieldKey = (e) => e.id ? '#' + e.id : e.dataset.rt ? `[data-rt="${e.dataset.rt}"]` : e.dataset.note ? `[data-note="${e.dataset.note}"]` : e.dataset.dt ? `[data-dt="${e.dataset.dt}"]` : '';
+function holdFields() {
+  const on = document.activeElement, held = [...app.querySelectorAll('textarea,input:not([type=checkbox]):not([type=radio]),select')].map((e) => [fieldKey(e), e.value, e === on, e.dataset.ai]).filter((x) => x[0]);
+  const kind = app.querySelector('input[name=kind]:checked')?.value;
+  return () => {
+    held.forEach(([k, v, focused, ai]) => { const e = $(k); if (!e) return; if (e.value !== v) e.value = v; if (e.tagName === 'SELECT' && e.selectedIndex < 0) e.selectedIndex = 0; if (ai) e.dataset.ai = ai; if (focused) e.focus({ preventScroll: true }); });
+    const k = kind && $(`input[name=kind][value="${kind}"]`); if (k) k.checked = true;
+  };
+}
 
 /* ---------- shell ---------- */
 function tabs() {
   return isParent()
-    ? [['digest', 'Digest', 'home'], ['coach', 'Coach', 'spark'], ['inbox', 'Inbox', 'inbox'], ['ai', 'Ask AI', 'chat'], ['build', 'Projects', 'build'], ['wall', 'Wall', 'wall'], ['family', 'Family', 'people'], ['me', 'Me', 'me']]
+    ? [['digest', 'Home', 'home'], ['coach', 'Coach', 'spark'], ['inbox', 'Inbox', 'inbox'], ['ai', 'Ask AI', 'chat'], ['build', 'Projects', 'build'], ['wall', 'Wall', 'wall'], ['family', 'Family', 'people'], ['me', 'Me', 'me']]
     : [['today', 'Today', 'home'], ['ai', 'Ask AI', 'chat'], ['share', 'Share', 'share'], ['wall', 'Wall', 'wall'], ['me', 'Me', 'me']];
 }
-function render() {
+function render(keep) {
+  const putBack = keep === true ? holdFields() : null;
   const t = tabs(), cur = t.find((x) => x[0] === S.tab) ? S.tab : t[0][0]; S.tab = cur;
   const views = { digest: vDigest, coach: vCoach, inbox: vInbox, ai: vAI, build: vBuild, wall: vWall, family: vFamily, me: vMe, today: vToday, share: vShare };
   app.innerHTML = `<header class="top"><div class="row"><div><h1>The Loop</h1><small>Hi ${esc(S.me.name)} · ${ptsOf(S.me.id)} pts</small></div></div></header>
-   <main class="wrap ${little() ? 'big' : ''}">${pushBanner()}${views[cur]()}</main>
+   <main class="wrap ${little() ? 'big' : ''}">${cur === tabs()[0][0] ? askBox() : ''}${pushBanner()}${views[cur]()}</main>
    <nav class="tabs">${t.map(([id, lab, ic]) => `<button data-tab="${id}" ${id === cur ? 'aria-current="page"' : ''}>${icon(ic)}${lab}</button>`).join('')}</nav>`;
-  if (cur === 'ai') { const c = $('#chatEnd'); c && c.scrollIntoView({ block: 'end' }); }
+  putBack?.();
+  if (cur === 'ai' && !putBack) { const c = $('#chatEnd'); c && c.scrollIntoView({ block: 'end' }); }
+  if (S.focus && !putBack) {
+    const el = document.getElementById(S.focus); S.focus = null;
+    if (el) { el.classList.add('flag'); el.scrollIntoView({ block: 'center' }); el.querySelector('textarea,input')?.focus({ preventScroll: true }); }
+  }
 }
 
 /* ---------- shared bits ---------- */
 function challengeCard(c, mine) {
-  return `<div class="item ${c.status}"><div class="row between"><h3>${esc(c.title)}</h3><span class="row">${lvTag(c.level)}<span class="pts">${c.pts} pts</span></span></div>
+  return `<div class="item ${c.status}" id="ch-${c.id}"><div class="row between"><h3>${esc(c.title)}</h3><span class="row">${lvTag(c.level)}<span class="pts">${c.pts} pts</span></span></div>
    <div class="muted">${mine ? 'From ' + esc(c.from_label) : 'For ' + esc(M(c.to_member).name)} · ${ago(c.created_at)}</div>
    ${c.why && !mine ? `<div class="muted">${esc(c.why)}</div>` : ''}
-   ${c.status === 'done' ? `<p style="margin:6px 0 0">✓ Done${c.note ? ' — ' + esc(c.note) : ''}</p>` :
+   ${c.status === 'done' ? `<p style="margin:6px 0 0">✓ Done${c.note ? ' — ' + esc(c.note) : ''}</p>${mine ? `<button class="btn ghost sm" style="margin-top:6px" data-act="undone" data-id="${c.id}">Not done yet</button>` : ''}` :
      mine ? `${little() ? '' : `<input data-note="${c.id}" placeholder="How did it go? (optional)" style="margin-top:8px">`}<div class="row" style="margin-top:8px"><button class="btn acc" data-act="done" data-id="${c.id}">${little() ? 'I did it!' : 'Mark done'}</button></div>`
        : isParent() ? `<div class="row" style="margin-top:6px"><button class="btn ghost sm" data-act="delch" data-id="${c.id}">Remove</button></div>` : ''}</div>`;
 }
 function postCard(p, { replyBox = false } = {}) {
   const rs = S.replies.filter((r) => r.post_id === p.id);
-  return `<div class="item"><div class="row between"><span><b>${esc(M(p.from_member).name)}</b> <span class="tag ${p.kind}">${KIND[p.kind]}</span></span><span class="muted">${p.share === 'private' ? 'Just for me' : p.share === 'family' ? 'Whole family' : 'Parents'} · ${ago(p.created_at)}</span></div>
+  return `<div class="item" id="post-${p.id}"><div class="row between"><span><b>${esc(M(p.from_member).name)}</b> <span class="tag ${p.kind}">${KIND[p.kind]}</span></span><span class="muted">${p.share === 'private' ? 'Just for me' : p.share === 'family' ? 'Whole family' : 'Parents'} · ${ago(p.created_at)}</span></div>
    <p style="margin:6px 0;white-space:pre-wrap">${esc(p.text)}</p>
    ${rs.map((r) => `<div class="reply"><b>${esc(M(r.author).name)}${r.with_ai ? ' + AI' : ''}:</b> ${esc(r.text)}</div>`).join('')}
    ${replyBox ? `<textarea data-rt="${p.id}" placeholder="Reply…" style="min-height:60px;margin-top:8px"></textarea>
@@ -214,43 +259,128 @@ function projectCard(p) {
 const memberOptions = (sel) => S.members.filter((m) => m.id !== S.me.id).map((m) => `<option value="${m.id}" ${m.id === sel ? 'selected' : ''}>${esc(m.name)}</option>`).join('');
 
 /* ---------- parent views ---------- */
-function digestItems() {
-  const out = [], wk = Date.now() - 7 * DAY;
-  const flaggedBy = [...new Set(S.flagged.map((f) => f.member_id))];
-  flaggedBy.forEach((id) => out.push(`<span class="err">Check in:</span> something in <b>${esc(M(id).name)}</b>'s AI chat may need a grown-up. <button class="btn ghost sm" data-act="viewchats" data-id="${id}">See chat</button>`));
-  S.posts.filter((p) => p.kind === 'problem' && p.from_member !== S.me.id && !S.replies.some((r) => r.post_id === p.id)).forEach((p) => out.push(`<span class="err">Needs you:</span> <b>${esc(M(p.from_member).name)}</b> — “${esc(p.text.slice(0, 120))}”`));
-  S.challenges.filter((c) => c.status === 'done' && new Date(c.done_at) > wk).forEach((c) => out.push(`✓ <b>${esc(M(c.to_member).name)}</b> finished “${esc(c.title)}”${c.note ? ' — ' + esc(c.note) : ''}`));
-  S.posts.filter((p) => p.kind === 'win' && p.from_member !== S.me.id && !S.replies.some((r) => r.post_id === p.id)).forEach((p) => out.push(`★ <b>${esc(M(p.from_member).name)}</b> shared a win: “${esc(p.text.slice(0, 80))}”`));
-  S.stories.filter((s) => new Date(s.created_at) > wk && s.member_id !== S.me.id).forEach((s) => out.push(`✎ <b>${esc(M(s.member_id).name)}</b> posted “How we did it”: ${esc(s.title)}`));
-  S.members.filter((m) => m.id !== S.me.id && Date.now() - new Date(m.last_seen) > 4 * DAY).forEach((m) => out.push(`… <b>${esc(m.name)}</b> hasn't opened The Loop for ${Math.round((Date.now() - new Date(m.last_seen)) / DAY)} days`));
-  return out;
+/* What needs a parent first, then what's nice to know. Each row opens the thing itself. */
+function homeItems() {
+  const need = [], quiet = [], good = [], wk = Date.now() - 7 * DAY, gone = sorted();
+  const answered = (p) => S.replies.some((r) => r.post_id === p.id && r.author !== p.from_member);
+  const lastFlag = {}; S.flagged.forEach((f) => { if (!lastFlag[f.member_id] || f.created_at > lastFlag[f.member_id]) lastFlag[f.member_id] = f.created_at; });
+  Object.entries(lastFlag).forEach(([id, at]) => need.push({ key: `flag-${id}-${at}`, go: `chats/${id}`, tone: 'problem', title: `Check in with ${M(id).name}`, text: 'Something in their AI chat may need a grown-up', can: true }));
+  S.posts.filter((p) => p.from_member !== S.me.id && !answered(p)).forEach((p) => {
+    const who = M(p.from_member).name, text = p.text.slice(0, 110);
+    if (p.kind === 'problem') need.push({ key: p.id, go: `post/${p.id}`, tone: 'problem', title: `${who} needs a hand`, text, can: true });
+    else if (p.kind === 'win') need.push({ key: p.id, go: `post/${p.id}`, tone: 'win', title: `Give ${who} a well done`, text, can: true });
+    else need.push({ key: p.id, go: `post/${p.id}`, tone: 'idea', title: `${who} has an idea`, text, can: true });
+  });
+  const rank = { problem: 0, idea: 1, win: 2 }; need.sort((x, y) => rank[x.tone] - rank[y.tone]);
+  S.members.filter((m) => m.id !== S.me.id).forEach((m) => {
+    const days = Math.round((Date.now() - new Date(m.last_seen)) / DAY), open = S.challenges.filter((c) => c.to_member === m.id && c.status === 'open').length;
+    if (days > 4) quiet.push({ go: `set/${m.id}`, title: `${m.name} hasn't been on for ${days} days`, text: open ? `${open} challenge${open > 1 ? 's' : ''} waiting for them` : 'Tap to set them something' });
+    else if (!open && m.role !== 'parent') quiet.push({ go: `set/${m.id}`, title: `${m.name} has nothing on the go`, text: 'Tap to set them something' });
+  });
+  S.challenges.filter((c) => c.status === 'done' && new Date(c.done_at) > wk && c.to_member !== S.me.id).forEach((c) => good.push({ go: `set/${c.to_member}`, title: `${M(c.to_member).name} finished “${c.title}”`, text: c.note || 'Tap to set the next one' }));
+  S.stories.filter((x) => new Date(x.created_at) > wk && x.member_id !== S.me.id).forEach((x) => good.push({ go: 'wall', title: `${M(x.member_id).name} shared how they did it`, text: x.title }));
+  return { need: need.filter((x) => !gone.includes(x.key)), quiet, good };
 }
+const goRow = (x) => `<div class="gorow ${x.tone || ''}"><button class="gomain" data-go="${esc(x.go)}"${x.seen ? ` data-seen="${esc(x.seen)}"` : ''}><b>${esc(x.title)}</b><span>${esc(x.text)}</span></button>${x.can ? `<button class="gook" data-act="sorted" data-key="${esc(x.key)}" aria-label="Mark sorted: ${esc(x.title)}">Sorted</button>` : ''}</div>`;
+const fold = (title, rows) => rows.length ? `<details class="fold"><summary>${title}</summary><div class="list">${rows.map(goRow).join('')}</div></details>` : '';
 function vDigest() {
   const fam = S.members.filter((m) => m.id !== S.me.id), max = Math.max(40, ...fam.map((m) => ptsOf(m.id)));
-  const items = digestItems();
-  return `<div class="box"><h2>Your digest</h2>${items.length ? `<ul>${items.map((x) => `<li style="margin:6px 0">${x}</li>`).join('')}</ul>` : `<p>${fam.length ? 'All quiet. Nothing needs you right now.' : 'Add your family in the Family tab to get started.'}</p>`}
-   <div class="row"><button class="btn ghost" data-act="starters">Give me conversation starters</button></div><div id="startOut"></div></div>
-   ${fam.length ? `<div class="box"><h2>Points board</h2>${fam.map((m) => `<div class="bar"><span>${esc(m.name)}</span><div class="track"><div class="fill" style="width:${(ptsOf(m.id) / max) * 100}%"></div></div><span class="pts">${ptsOf(m.id)}</span></div>`).join('')}</div>` : ''}
-   <div class="box"><h2>Open challenges</h2><div class="list">${S.challenges.filter((c) => c.status === 'open').slice(0, 30).map((c) => challengeCard(c, false)).join('') || '<p class="muted">None open. Try the Coach tab.</p>'}</div></div>`;
+  const { need, quiet, good } = homeItems(), open = S.challenges.filter((c) => c.status === 'open');
+  return `<div class="box"><h2>${need.length ? `${need.length} thing${need.length > 1 ? 's' : ''} for you` : 'Nothing needs you'}</h2>
+   ${need.length ? `<div class="list">${need.slice(0, 5).map(goRow).join('')}</div>${fold(`${need.length - 5} more`, need.slice(5))}` : `<p style="margin:0">${fam.length ? 'You\'re all caught up.' : 'Add your family in the Family tab to get started.'}</p>`}
+   ${fold(`Good news this week (${good.length})`, good)}${fold(`Could do with a nudge (${quiet.length})`, quiet)}</div>
+   ${fam.length ? `<div class="box"><h2>Points board</h2>${fam.map((m) => `<div class="bar"><span>${esc(m.name)}</span><div class="track"><div class="fill" style="width:${(ptsOf(m.id) / max) * 100}%"></div></div><span class="pts">${ptsOf(m.id)}</span></div>`).join('')}
+   <div class="row" style="margin-top:12px"><button class="btn ghost" data-act="starters">Give me conversation starters</button></div><div id="startOut"></div></div>` : ''}
+   ${open.length ? `<div class="box"><h2>Open challenges</h2><div class="list">${open.slice(0, 30).map((c) => challengeCard(c, false)).join('')}</div></div>` : ''}`;
+}
+
+/* ---------- assistant ---------- */
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+const TABNAME = { home: 'Home', coach: 'Coach', inbox: 'Inbox', ai: 'Ask AI', build: 'Projects', wall: 'Wall', family: 'Family', me: 'Me', share: 'Share' };
+function askBox() {
+  const a = S.ask, eg = isParent() ? 'e.g. Get Jo to cook tea on Sunday for 30 points' : little() ? 'Tell me something' : 'e.g. I finished my challenge, it went well';
+  return `<form class="box ask" id="askF"><label for="askIn"><b>What do you need?</b></label>
+   <div class="askrow"><textarea id="askIn" rows="1" maxlength="1500" placeholder="${eg}">${esc(a.text)}</textarea>
+    ${Speech ? `<button type="button" class="btn ghost mic" data-act="talk" aria-label="Talk instead of typing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>` : ''}
+    <button class="btn acc" ${a.busy ? 'disabled' : ''}>${a.busy ? 'Working…' : 'Go'}</button></div>
+   ${isParent() ? '' : `<p class="muted" style="margin:6px 0 0">${esc(parentNames())} can see what you ask here.</p>`}
+   <div aria-live="polite">${a.reply ? `<p style="margin:12px 0 0;white-space:pre-wrap">${esc(a.reply)}</p>` : ''}</div>
+   ${a.actions.length ? `<div class="list">${a.actions.map(askAction).join('')}</div>` : ''}
+   ${a.actions.length > 1 ? `<button type="button" class="btn acc" style="margin-top:10px" data-act="askall">Do all ${a.actions.length}</button>` : ''}
+   ${a.reply && !a.actions.length ? '<button type="button" class="btn ghost sm" style="margin-top:8px" data-act="askclear">Clear</button>' : ''}</form>`;
+}
+function askAction(x, i) {
+  const c = S.challenges.find((y) => y.id === x.challenge_id), p = S.posts.find((y) => y.id === x.post_id);
+  const what = { set_challenge: `Set a challenge for ${M(x.member_id).name}`, mark_done: `Mark done: ${c?.title || 'challenge'}`, reply: `Reply to ${M(p?.from_member).name}`,
+    post: `Post to ${x.share === 'private' ? 'just me' : x.share === 'family' ? 'the whole family' : parentNames()}`, plan_project: 'Plan a family project', open: `Open ${TABNAME[x.tab]}` }[x.type];
+  const words = x.type === 'set_challenge' ? x.title : x.text;
+  return `<div class="item"><div class="row between"><b>${esc(what)}</b>${x.type === 'set_challenge' ? `<span class="row">${lvTag(x.level)}<span class="pts">${x.pts} pts</span></span>` : ''}</div>
+   ${x.type === 'open' ? '' : `<textarea id="askw${i}" rows="2" maxlength="${x.type === 'set_challenge' ? 200 : x.type === 'mark_done' ? 500 : 2000}" aria-label="Wording" ${x.type === 'mark_done' ? 'placeholder="How did it go? (optional)"' : ''} style="min-height:52px;margin-top:6px">${esc(words)}</textarea>`}
+   <div class="row" style="margin-top:8px"><button type="button" class="btn" data-act="askdo" data-i="${i}">Do it</button><button type="button" class="btn ghost" data-act="askskip" data-i="${i}">No thanks</button></div></div>`;
+}
+async function askSend(text) {
+  text = String(text || '').trim(); if (!text) return toast('Say or type what you need first');
+  if (S.ask.busy) return;
+  S.ask = { text, reply: '', actions: [], busy: true }; render(true);
+  try {
+    const j = await fn('assist', { text }, 'loop-assist');
+    S.ask = { text: '', reply: j.reply, actions: j.actions || [], busy: false };
+    if (S.ask.actions.length === 1 && S.ask.actions[0].type === 'open') { const t = S.ask.actions[0].tab; S.ask = { text: '', reply: '', actions: [], busy: false }; return go(t); }
+  } catch (e) { S.ask = { text, reply: '', actions: [], busy: false }; toast(e.message); }
+  render();
+}
+/* Runs as the signed-in person, so the database decides what's allowed. */
+async function askRun(x, words) {
+  if (x.type === 'set_challenge') {
+    const { data, error } = await sb.from('challenges').insert({ to_member: x.member_id, title: words || x.title, why: x.why || null, level: x.level, pts: x.pts, from_label: S.me.name }).select('id').single();
+    if (error) throw error; notify('challenge', data.id); return `Sent to ${M(x.member_id).name}`;
+  }
+  if (x.type === 'mark_done') {
+    const { data, error } = await sb.from('challenges').update({ status: 'done', note: words || null, done_at: new Date().toISOString() }).eq('id', x.challenge_id).select('pts');
+    if (error) throw error; if (!data.length) throw new Error('That challenge isn\'t there any more'); return `Done, +${data[0].pts} points`;
+  }
+  if (x.type === 'reply') {
+    if (!words) throw new Error('Write the reply first');
+    const { data, error } = await sb.from('replies').insert({ post_id: x.post_id, text: words, with_ai: words === x.text }).select('id').single();
+    if (error) throw error; notify('reply', data.id); return 'Reply sent';
+  }
+  if (x.type === 'post') {
+    if (!words) throw new Error('Write something first');
+    const { data, error } = await sb.from('posts').insert({ kind: x.kind, text: words, share: x.share }).select('id').single();
+    if (error) throw error; notify('post', data.id); return 'Posted';
+  }
+  if (x.type === 'plan_project') { S.plan = await fn('project_plan', { idea: words || x.text }); return 'Plan ready'; }
+}
+const askWords = (i) => $(`#askw${i}`)?.value.trim() ?? '';
+let hearing = null;
+function talk(b) {
+  if (hearing) return hearing.stop();
+  const r = new Speech(); let said = ''; hearing = r;
+  r.lang = 'en-GB'; r.interimResults = true; b.classList.add('on');
+  r.onresult = (e) => { said = [...e.results].map((x) => x[0].transcript).join(' '); const t = $('#askIn'); if (t) t.value = said; };
+  r.onerror = (e) => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') toast('The microphone isn\'t allowed. Use the mic on your keyboard instead.'); else if (e.error !== 'aborted') toast('I didn\'t catch that. Try again.'); said = ''; };
+  r.onend = () => { hearing = null; $('.mic')?.classList.remove('on'); if (said.trim()) askSend(said); };
+  try { r.start(); } catch { hearing = null; b.classList.remove('on'); toast('Talking isn\'t working on this phone. Use the mic on your keyboard.'); }
 }
 function vCoach() {
   return `<div class="box"><h2>Tell the coach</h2>
    <p class="muted">Say what's on your mind about the family. The AI suggests challenges sized to each person's age and interests. Nothing goes out until you send it.</p>
-   <textarea id="coachIn" placeholder="e.g. The boys are on the Xbox all weekend. I want them outdoors, and Jaanai learning to handle money."></textarea>
+   <textarea id="coachIn" placeholder="e.g. The boys are on the Xbox all weekend. I want them outdoors, and one of them learning to handle money."></textarea>
    <div class="row" style="margin-top:8px"><button class="btn acc" data-act="coach">Suggest challenges</button><button class="btn" data-act="stretch">Stretch everyone</button></div>
    <p class="muted" style="margin:8px 0 0">“Stretch everyone” needs no typing: it uses what each person loves, what they're curious about and what they've been finishing, then nudges them one step further.</p>
    <div class="list">${S.drafts.map((d, i) => `<div class="item"><div class="row between"><b>${esc(M(d.to).name)}</b><span class="row">${lvTag(d.level)}<span class="pts">${d.pts} pts</span></span></div>
      <input data-dt="${i}" value="${esc(d.title)}" aria-label="Challenge" style="margin:6px 0"><div class="muted">${esc(d.why || '')}</div>
      <div class="row" style="margin-top:6px"><button class="btn" data-act="senddraft" data-i="${i}">Send to ${esc(M(d.to).name)}</button><button class="btn ghost" data-act="bindraft" data-i="${i}">Bin it</button></div></div>`).join('')}
    ${S.drafts.length > 1 ? `<button class="btn acc" data-act="sendall">Send all ${S.drafts.length}</button>` : ''}</div></div>
-   <div class="box"><h2>Set one yourself</h2>
-    <label class="f" for="mTo">For</label><select id="mTo">${memberOptions()}</select>
+   <div class="box" id="setOne"><h2>Set one yourself</h2>
+    <label class="f" for="mTo">For</label><select id="mTo">${memberOptions(S.setFor)}</select>
     <label class="f" for="mTitle">Challenge</label><input id="mTitle" maxlength="200" placeholder="e.g. Cook breakfast for Nana on Saturday">
     <div class="row" style="margin-top:8px"><select id="mLv" style="flex:1">${Object.keys(LV).map((k) => `<option value="${k}">${LV[k]}</option>`).join('')}</select><input id="mPts" type="number" min="5" max="100" value="20" style="flex:1" aria-label="Points"></div>
     <button class="btn" style="margin-top:8px" data-act="manual">Send challenge</button></div>`;
 }
 function vInbox() {
-  const list = S.posts.filter((p) => p.from_member !== S.me.id);
+  const answered = (p) => S.replies.some((r) => r.post_id === p.id && r.author !== p.from_member);
+  const list = S.posts.filter((p) => p.from_member !== S.me.id).sort((a, b) => answered(a) - answered(b));
   return `<div class="box"><h2>Inbox</h2><p class="muted">Only what each person chose to share with parents or the family. Replies show as from you, or from you + AI.</p>
    <div class="list">${list.map((p) => postCard(p, { replyBox: true })).join('') || '<p class="muted">Nothing shared yet.</p>'}</div></div>`;
 }
@@ -271,8 +401,8 @@ function vFamily() {
    ${vc ? `<div class="box"><div class="row between"><h2>${esc(M(vc.id).name)}'s AI chats</h2><button class="btn ghost sm" data-act="closechats">Close</button></div>
      ${vc.threads.length ? vc.threads.map((t) => `<details class="item" ${vc.open === t.id ? 'open' : ''}><summary>${esc(t.title)} <span class="muted">· ${ago(t.created_at)}</span></summary><div class="chat">${(vc.msgs[t.id] || []).map((x) => `<div class="bubble ${x.role}" ${x.flagged ? 'style="outline:3px solid var(--acc)"' : ''}>${esc(x.content)}</div>`).join('')}</div></details>`).join('') : '<p class="muted">No AI chats yet.</p>'}</div>` : ''}
    <div class="box"><h2>Add someone</h2><p class="muted">Pick a simple username and a PIN of 6+ characters, then tell them in person.</p>
-    <label class="f" for="aName">Name they go by</label><input id="aName" placeholder="e.g. Jaanai or Nana">
-    <label class="f" for="aUser">Username</label><input id="aUser" autocapitalize="none" placeholder="e.g. jaanai">
+    <label class="f" for="aName">Name they go by</label><input id="aName" placeholder="e.g. Sam or Nana">
+    <label class="f" for="aUser">Username</label><input id="aUser" autocapitalize="none" placeholder="e.g. sam">
     <label class="f" for="aPw">PIN or password</label><input id="aPw" placeholder="6+ characters">
     <div class="row" style="margin-top:8px"><select id="aRole" style="flex:1">${Object.keys(ROLE).map((k) => `<option value="${k}" ${k === 'child' ? 'selected' : ''}>${ROLE[k]}</option>`).join('')}</select><input id="aAge" type="number" min="1" max="120" placeholder="Age" style="flex:1"></div>
     <button class="btn acc" style="margin-top:10px" data-act="addmember">Add to family</button></div>`;
@@ -283,7 +413,10 @@ function vToday() {
   const mine = S.challenges.filter((c) => c.to_member === S.me.id);
   const open = mine.filter((c) => c.status === 'open'), done = mine.filter((c) => c.status === 'done').slice(0, 10);
   const projs = S.projects.filter((p) => p.status !== 'done' && (p.roles || []).some((r) => r.member === S.me.id));
-  return `<div class="box"><div class="row between"><h2>${little() ? 'Your jobs' : 'Your challenges'}</h2><span class="pts" style="font-size:22px">${ptsOf(S.me.id)} pts</span></div>
+  const gone = sorted(), news = S.replies.filter((x) => x.author !== S.me.id && new Date(x.created_at) > Date.now() - 7 * DAY && !gone.includes(x.id) && S.posts.some((p) => p.id === x.post_id && p.from_member === S.me.id))
+    .map((x) => ({ go: `post/${x.post_id}`, seen: x.id, tone: 'win', title: `${M(x.author).name} replied to you`, text: x.text.slice(0, 110) }));
+  return `${news.length ? `<div class="box"><h2>New for you</h2><div class="list">${news.map(goRow).join('')}</div></div>` : ''}
+   <div class="box"><div class="row between"><h2>${little() ? 'Your jobs' : 'Your challenges'}</h2><span class="pts" style="font-size:22px">${ptsOf(S.me.id)} pts</span></div>
    ${little() ? '<p class="muted">Ask a grown-up to help you tick them off.</p>' : ''}
    <div class="list">${open.map((c) => challengeCard(c, true)).join('') || '<p class="muted">Nothing new right now. Got an idea? Post it in Share.</p>'}</div></div>
    ${projs.length ? `<div class="box"><h2>Your projects</h2><div class="list">${projs.map(projectCard).join('')}</div></div>` : ''}
@@ -295,13 +428,13 @@ function vShare() {
    <div class="row" role="radiogroup" aria-label="Kind">${['problem', 'idea', 'win'].map((k, i) => `<label class="tag ${k}" style="padding:8px 12px;cursor:pointer"><input type="radio" name="kind" value="${k}" ${i === 0 ? 'checked' : ''} style="width:auto;margin-right:6px">${KIND[k]}</label>`).join('')}</div>
    <textarea id="postIn" style="margin-top:10px" maxlength="2000" placeholder="What's going on?"></textarea>
    <label class="f" for="shareSel">Who can see it</label>
-   <select id="shareSel"><option value="parents">Mum and Dad</option><option value="family">The whole family</option><option value="private">Just me (a note to myself)</option></select>
+   <select id="shareSel"><option value="parents">${esc(parentNames())}</option><option value="family">The whole family</option><option value="private">Just me (a note to myself)</option></select>
    <div class="row" style="margin-top:8px"><button class="btn acc" data-act="post">Post</button></div></div>
    <div class="box"><h2>Your posts</h2><div class="list">${mine.map((p) => postCard(p)).join('') || '<p class="muted">Nothing yet.</p>'}</div></div>`;
 }
 function vAI() {
   const w = S.whatif;
-  return `${!isParent() ? `<p class="notice">Mum and Dad can see your AI chats. That's so they can help, not to spy.</p>` : ''}
+  return `${!isParent() ? `<p class="notice">${esc(parentNames())} can see your AI chats. That's so they can help, not to spy.</p>` : ''}
    <div class="box"><h2>What if…?</h2><p class="muted">Got a wild idea? See how it could actually happen.</p>
     <textarea id="wiIn" placeholder="e.g. What if I started my own YouTube channel about football skills?"></textarea>
     <div class="row" style="margin-top:8px"><button class="btn acc" data-act="whatif">Show me how</button></div>
@@ -354,12 +487,24 @@ const actions = {
   async done(b) { const c = S.challenges.find((x) => x.id === b.dataset.id); const note = $(`[data-note="${c.id}"]`)?.value.trim() || null;
     const { error } = await sb.from('challenges').update({ status: 'done', note, done_at: new Date().toISOString() }).eq('id', c.id);
     if (error) throw error; toast(`+${c.pts} points!`); await refresh(); },
+  async undone(b) { const { error } = await sb.from('challenges').update({ status: 'open', done_at: null }).eq('id', b.dataset.id); if (error) throw error; toast('Back on your list'); await refresh(true); },
+  sorted(b) { markSorted(b.dataset.key); render(true); },
+  talk(b) { talk(b); },
+  askclear() { S.ask = { text: '', reply: '', actions: [], busy: false }; render(); },
+  askskip(b) { const i = +b.dataset.i; S.ask.actions = S.ask.actions.map((x, j) => reword(x, j)).filter((_, j) => j !== i); if (!S.ask.actions.length) S.ask.reply = ''; render(); },
+  async askdo(b) { const i = +b.dataset.i, x = S.ask.actions[i];
+    if (x.type === 'open') { S.ask = { text: '', reply: '', actions: [], busy: false }; return go(x.tab); }
+    toast(await askRun(x, askWords(i))); S.ask.actions = S.ask.actions.map(reword).filter((_, j) => j !== i); if (!S.ask.actions.length) S.ask.reply = '';
+    if (x.type === 'plan_project') return go('build'); await refresh(); },
+  async askall() { S.ask.actions = S.ask.actions.map(reword); let plan = false, n = 0;
+    try { while (S.ask.actions.length) { const x = S.ask.actions[0]; if (x.type !== 'open') { await askRun(x, x.type === 'set_challenge' ? x.title : x.text); n++; } plan = plan || x.type === 'plan_project'; S.ask.actions.shift(); } S.ask.reply = ''; toast(`All ${n} done`); }
+    finally { await refresh(); } if (plan) go('build'); },
   async delch(b) { await sb.from('challenges').delete().eq('id', b.dataset.id); await refresh(); },
   async post() { const text = val('#postIn'); if (!text) return toast('Write something first');
     const kind = document.querySelector('input[name=kind]:checked')?.value || 'idea';
     const { data: np, error } = await sb.from('posts').insert({ kind, text, share: val('#shareSel') || 'parents' }).select('id').single(); if (error) throw error; notify('post', np.id); toast('Posted'); await refresh(); },
   async reply(b) { const ta = $(`[data-rt="${b.dataset.id}"]`), text = ta.value.trim(); if (!text) return;
-    const { data: nr, error } = await sb.from('replies').insert({ post_id: b.dataset.id, text, with_ai: ta.dataset.ai === '1' }).select('id').single(); if (error) throw error; notify('reply', nr.id); await refresh(); },
+    const { data: nr, error } = await sb.from('replies').insert({ post_id: b.dataset.id, text, with_ai: ta.dataset.ai === '1' }).select('id').single(); if (error) throw error; notify('reply', nr.id); ta.value = ''; ta.dataset.ai = ''; toast('Reply sent'); await refresh(true); },
   async draft(b) { const ta = $(`[data-rt="${b.dataset.id}"]`); const j = await fn('draft_reply', { post_id: b.dataset.id }); ta.value = j.reply || ''; ta.dataset.ai = '1'; ta.focus(); },
   async starters() { const j = await fn('starters'); $('#startOut').innerHTML = `<ul>${(j.starters || []).map((s) => `<li style="margin:6px 0"><b>${esc(s.who)}:</b> “${esc(s.line)}”</li>`).join('')}</ul>`; },
   async coach() { const text = val('#coachIn'); if (!text) return toast('Type what\'s on your mind first'); const j = await fn('coach', { text }); addDrafts(j.challenges); },
@@ -398,14 +543,14 @@ const actions = {
   async delstory(b) { await sb.from('stories').delete().eq('id', b.dataset.id); await refresh(); },
   async topic(b) { const it = { ...(S.me.interests || {}) }, k = b.dataset.k, v = it[k];
     if (!v) it[k] = 'love'; else if (v === 'love') it[k] = 'curious'; else delete it[k];
-    S.me.interests = it; render(); const { error } = await sb.from('members').update({ interests: it }).eq('id', S.me.id); if (error) throw error; },
-  async pushon() { await enablePush(); render(); },
-  skippush() { lsSet('loop.push.skip.' + S.me.id, '1'); render(); },
+    S.me.interests = it; render(true); const { error } = await sb.from('members').update({ interests: it }).eq('id', S.me.id); if (error) throw error; },
+  async pushon() { await enablePush(); render(true); },
+  skippush() { lsSet('loop.push.skip.' + S.me.id, '1'); render(true); },
   async savenotif() { const upd = { notify: $('#nOn').checked, quiet_start: +$('#qS').value, quiet_end: +$('#qE').value };
     const { error } = await sb.from('members').update(upd).eq('id', S.me.id); if (error) throw error; Object.assign(S.me, upd); toast('Saved'); },
   async pushtest() { if (pushSupported() && Notification.permission === 'granted') await subscribePush().catch(() => {}); const j = await fn('push_test'); toast(j.sent ? 'Sent — check your notifications' : 'Nothing sent. Turn notifications on for this phone first.'); },
   async mypw() { const p = val('#newPw'); if (p.length < 6) return toast('At least 6 characters'); const { error } = await sb.auth.updateUser({ password: p }); if (error) throw error; toast('Saved'); $('#newPw').value = ''; },
-  async signout() { await sb.auth.signOut(); S = { ...S, me: null, tab: null, drafts: [], chat: [], thread: null, threads: [] }; loginView(); },
+  async signout() { await sb.auth.signOut(); S = { ...S, me: null, tab: null, drafts: [], chat: [], thread: null, threads: [], flagged: [], viewChats: null, whatif: null, plan: null, setFor: null, ask: { text: '', reply: '', actions: [], busy: false } }; loginView(); },
   async addmember() { const name = val('#aName'), username = val('#aUser').toLowerCase(), password = val('#aPw');
     if (!name || !username || password.length < 6) return toast('Fill in name, username and a 6+ character PIN');
     await fn('add_member', { name, username, password, role: val('#aRole'), age: val('#aAge') || null }); toast(`${name} added. Username: ${username}`); await refresh(); },
@@ -423,6 +568,7 @@ const actions = {
     S.viewChats = { id, threads: threads || [], msgs: by, open: flaggedThread }; S.tab = 'family'; render(); },
   closechats() { S.viewChats = null; render(); },
 };
+const reword = (x, i) => { const w = $(`#askw${i}`)?.value.trim(); return w === undefined ? x : x.type === 'set_challenge' ? { ...x, title: w || x.title } : { ...x, text: w }; };
 function addDrafts(list) {
   (list || []).forEach((c) => S.drafts.push({ to: c.to, title: String(c.title || '').slice(0, 200), why: String(c.why || '').slice(0, 300), level: LV[c.level] ? c.level : 'stretch', pts: Math.max(5, Math.min(50, +c.pts || 20)) }));
   if (!list?.length) toast('No suggestions came back. Try saying it another way.'); render();
@@ -435,10 +581,15 @@ async function sendDraft(i) {
 
 document.addEventListener('click', (e) => {
   const tab = e.target.closest('[data-tab]');
-  if (tab) { S.tab = tab.dataset.tab; if (S.tab === 'ai') loadThreads().then(render); render(); scrollTo({ top: 0 }); return; }
+  if (tab) { S.setFor = null; return go(tab.dataset.tab); }
+  const to = e.target.closest('[data-go]');
+  if (to) { if (to.dataset.seen) markSorted(to.dataset.seen); return go(to.dataset.go); }
   const b = e.target.closest('[data-act]'); if (!b || b.tagName === 'INPUT') return;
-  const a = actions[b.dataset.act]; if (a) busy(b, () => a(b));
+  const a = actions[b.dataset.act]; if (a) b.dataset.act === 'talk' ? a(b) : busy(b, async () => a(b));
 });
+document.addEventListener('submit', (e) => { if (e.target.id === 'askF') { e.preventDefault(); askSend($('#askIn').value); } });
+document.addEventListener('input', (e) => { if (e.target.id === 'askIn') S.ask.text = e.target.value; });
+document.addEventListener('keydown', (e) => { if (e.target.id === 'askIn' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); askSend(e.target.value); } });
 document.addEventListener('change', (e) => {
   const b = e.target.closest('input[data-act="role"]'); if (b) busy(null, () => actions.role(b));
 });
