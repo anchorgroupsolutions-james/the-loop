@@ -13,6 +13,7 @@ const ROLE = { parent: 'Parent', adult: 'Adult', child: 'Child', grandparent: 'G
 const I = {
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
   spark: '<path d="M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4z"/>',
+  mic: '<path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/>',
   chat: '<path d="M4 4h16v12H8l-4 4z"/>',
   inbox: '<path d="M3 13l3-8h12l3 8v6H3zM3 13h5l1 3h6l1-3h5"/>',
   wall: '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>',
@@ -28,6 +29,8 @@ const ago = (t) => { const d = (Date.now() - new Date(t)) / DAY; return d < 0.04
 const lvTag = (l) => `<span class="lv ${LV[l] ? l : 'comfy'}">${LV[l] || 'Comfy'}</span>`;
 const $ = (s) => document.querySelector(s);
 const app = $('#app');
+/* Dark unless this phone chose otherwise. */
+const setLook = () => { document.documentElement.dataset.look = lsGet('loop.look') || 'dark'; };
 
 let S = { me: null, members: [], challenges: [], posts: [], replies: [], stories: [], projects: [], threads: [], flagged: [], drafts: [], tab: null, thread: null, chat: [], whatif: null, plan: null, viewChats: null, focus: null, openPost: null, status: null, questions: [], newLogin: null, ask: { text: '', reply: '', actions: [], busy: false } };
 const M = (id) => S.members.find((m) => m.id === id) || { name: 'Someone' };
@@ -116,7 +119,7 @@ async function fn(action, payload = {}, name = 'loop') {
 }
 async function busy(btn, work) {
   const old = btn?.textContent; if (btn) { btn.disabled = true; btn.textContent = 'Working…'; }
-  try { return await work(); } catch (e) { toast(e.message || String(e)); } finally { if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = old; } }
+  try { return await work(); } catch (e) { toast(e.message || String(e)); } finally { if (btn?.isConnected) { btn.disabled = false; if (btn.textContent === 'Working…') btn.textContent = old; } }
 }
 
 /* ---------- auth ---------- */
@@ -225,7 +228,7 @@ function go(where) {
   if (!S.focus && !where?.includes?.('/')) scrollTo({ top: 0 });
 }
 window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (S.me && h.startsWith('chats/')) S.welcome = false; if (S.me && h && !S.welcome) refresh().catch(() => {}).then(openHash); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me) refresh(true).catch(() => {}); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) hush(); if (!document.hidden && S.me) refresh(true).catch(() => {}); });
 
 /* Things already dealt with on this phone, so they don't come back. */
 const sorted = () => { try { return JSON.parse(lsGet('loop.sorted.' + S.me.id)) || []; } catch { return []; } };
@@ -260,18 +263,19 @@ function vWelcome() {
 /* ---------- shell ---------- */
 function tabs() {
   return isParent()
-    ? [['home', 'Home', 'home'], ['challenges', 'Challenges', 'spark'], ['wall', 'Wall', 'wall'], ['ai', 'Ask AI', 'chat'], ['family', 'Family', 'people']]
-    : [['home', 'Home', 'home'], ['wall', 'Wall', 'wall'], ['ai', 'Ask AI', 'chat'], ['me', 'Me', 'me']];
+    ? [['home', 'Home', 'home'], ['challenges', 'Challenges', 'spark'], ['ai', 'Ask AI', 'mic'], ['wall', 'Wall', 'wall'], ['family', 'Family', 'people']]
+    : [['home', 'Home', 'home'], ['wall', 'Wall', 'wall'], ['ai', 'Ask AI', 'mic'], ['me', 'Me', 'me']];
 }
 function render(keep) {
   if (S.welcome) { app.innerHTML = vWelcome(); return; }
   const putBack = keep === true ? holdFields() : null;
   const t = tabs(), views = { home: isParent() ? vDigest : vToday, challenges: vCoach, wall: vWall, ai: vAI, family: vFamily, me: vMe };
   if (!(S.tab === 'me' || t.some((x) => x[0] === S.tab))) S.tab = 'home';
-  const cur = S.tab;
+  const cur = S.tab, moved = cur !== S.shown; S.shown = cur;
+  if (cur !== 'ai') hush();
   app.innerHTML = `<header class="top"><div class="row"><div><h1>The Loop</h1><small>Hi ${esc(S.me.name)}${isParent() ? '' : ` · ${ptsOf(S.me.id)} pts`}</small></div>${isParent() ? `<button class="mebtn" data-tab="me" ${cur === 'me' ? 'aria-current="page"' : ''}>${icon('me')}Me</button>` : ''}</div></header>
-   <main class="wrap ${big() ? 'big' : ''}">${views[cur]()}</main>
-   <nav class="tabs">${t.map(([id, lab, ic]) => `<button data-tab="${id}" ${id === cur ? 'aria-current="page"' : ''}>${icon(ic)}${lab}</button>`).join('')}</nav>`;
+   <main class="wrap ${big() ? 'big' : ''} ${moved ? 'enter' : ''}">${views[cur]()}</main>
+   <nav class="tabs">${t.map(([id, lab, ic]) => `<button data-tab="${id}" class="t-${id}" ${id === cur ? 'aria-current="page"' : ''}>${icon(ic)}${lab}</button>`).join('')}</nav>`;
   putBack?.();
   if (cur === 'ai' && !putBack && S.chat.length) { const c = $('#chatEnd'); c && c.scrollIntoView({ block: 'end' }); }
   if (S.focus && !putBack) {
@@ -378,7 +382,7 @@ function vDigest() {
   const fam = S.members.filter((m) => m.id !== S.me.id), max = Math.max(40, ...fam.map((m) => ptsOf(m.id)));
   const { need, quiet, good } = homeItems(), off = S.status ? fam.filter((m) => !S.status.on.includes(m.id)) : [];
   if (off.length) quiet.unshift({ go: 'family', title: `${off.length} of your family won't get notifications yet`, text: off.map((m) => m.name).join(', ') });
-  return `${startCard()}${askBox()}${fam.length ? `<div class="box"><h2>${need.length ? `${need.length} thing${need.length > 1 ? 's' : ''} for you` : 'Nothing needs you'}</h2>
+  return `${startCard()}${familyLoop()}${askBox()}${fam.length ? `<div class="box"><h2>${need.length ? `${need.length} thing${need.length > 1 ? 's' : ''} for you` : 'Nothing needs you'}</h2>
    ${need.length ? `<div class="list">${need.slice(0, 5).map(goRow).join('')}</div>${fold(`${need.length - 5} more`, need.slice(5))}` : '<p style="margin:0">You\'re all caught up.</p>'}
    ${fold(`Good news this week (${good.length})`, good)}${fold(`Could do with a nudge (${quiet.length})`, quiet)}</div>` : ''}
    ${questionCard()}
@@ -388,12 +392,14 @@ function vDigest() {
 
 /* ---------- assistant ---------- */
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+const MIC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+const mic = (field) => Speech ? `<button type="button" class="btn ghost mic" data-act="talk" data-for="${field}" aria-label="Talk instead of typing">${MIC}</button>` : '';
 const TABNAME = { home: 'Home', coach: 'Challenges', inbox: 'Wall', ai: 'Ask AI', build: 'Projects', wall: 'Wall', family: 'Family', me: 'Me', share: 'Wall' };
 function askBox() {
   const a = S.ask, eg = isParent() ? 'e.g. Get Jo to cook tea on Sunday for 30 points' : little() ? 'Tell me something' : 'e.g. I finished my challenge, it went well';
   return `<form class="box ask" id="askF"><label for="askIn"><b>What do you need?</b></label>
    <div class="askrow"><textarea id="askIn" rows="1" maxlength="1500" placeholder="${eg}">${esc(a.text)}</textarea>
-    ${Speech ? `<button type="button" class="btn ghost mic" data-act="talk" aria-label="Talk instead of typing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>` : ''}
+    ${mic('askIn')}
     <button class="btn acc" ${a.busy ? 'disabled' : ''}>${a.busy ? 'Working…' : 'Go'}</button></div>
    ${isParent() ? '' : `<p class="muted" style="margin:6px 0 0">${esc(parentNames())} can see what you ask here.</p>`}
    <div aria-live="polite">${a.reply ? `<p style="margin:12px 0 0;white-space:pre-wrap">${esc(a.reply)}</p>` : ''}</div>
@@ -445,21 +451,82 @@ async function askRun(x, words) {
 }
 const askWords = (i) => $(`#askw${i}`)?.value.trim() ?? '';
 let hearing = null;
+/* Talking fills the box it sits beside. Only the assistant and Ask AI send it on; anything the family would see waits for a tap. */
 function talk(b) {
   if (hearing) return hearing.stop();
-  const r = new Speech(); let said = ''; hearing = r;
-  r.lang = 'en-GB'; r.interimResults = true; b.classList.add('on');
-  r.onresult = (e) => { said = [...e.results].map((x) => x[0].transcript).join(' '); const t = $('#askIn'); if (t) t.value = said; };
-  r.onerror = (e) => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') toast('The microphone isn\'t allowed. Use the mic on your keyboard instead.'); else if (e.error !== 'aborted') toast('I didn\'t catch that. Try again.'); said = ''; };
-  r.onend = () => { hearing = null; $('.mic')?.classList.remove('on'); if (said.trim()) askSend(said); };
-  try { r.start(); } catch { hearing = null; b.classList.remove('on'); toast('Talking isn\'t working on this phone. Use the mic on your keyboard.'); }
+  const field = b.dataset.for, before = field === 'askIn' || field === 'chatIn' ? '' : val('#' + field);
+  const r = new Speech(); let said = ''; hearing = r; hush();
+  if (field === 'chatIn' && window.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance('')); // iPhones only allow speaking after a tap
+  r.lang = 'en-GB'; r.interimResults = true; b.classList.add('on'); orbSay();
+  const typeInstead = (why) => { toast(why); $('#' + field)?.focus(); };
+  r.onresult = (e) => { said = [...e.results].map((x) => x[0].transcript).join(' '); const t = $('#' + field); if (t) t.value = [before, said].filter(Boolean).join(' '); };
+  r.onerror = (e) => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') typeInstead('The microphone isn\'t allowed. Use the mic on your keyboard instead.'); else if (e.error !== 'aborted') toast('I didn\'t catch that. Try again.'); said = ''; };
+  r.onend = () => {
+    hearing = null; document.querySelectorAll('.mic.on,.orb.on').forEach((x) => x.classList.remove('on')); orbSay();
+    if (!said.trim()) return;
+    if (field === 'askIn') askSend(said); else if (field === 'chatIn') busy(null, () => chatSend(said, true));
+  };
+  try { r.start(); } catch { hearing = null; b.classList.remove('on'); orbSay(); typeInstead('Talking isn\'t working on this phone. Use the mic on your keyboard.'); }
+}
+/* Reading answers aloud. */
+let speaking = -1;
+function hush() { if (speaking < 0) return; speaking = -1; speechSynthesis.cancel(); sayButtons(); }
+function say(i) {
+  if (!window.speechSynthesis || !S.chat[i]) return;
+  if (speaking === i) return hush();
+  hush();
+  const u = new SpeechSynthesisUtterance(S.chat[i].content.replace(/[*_#`>]/g, '')); u.lang = 'en-GB'; speaking = i;
+  u.onend = u.onerror = () => { if (speaking === i) { speaking = -1; sayButtons(); } };
+  speechSynthesis.speak(u); sayButtons();
+}
+const orbWords = () => hearing ? 'Listening. Tap when you\'re done' : S.thinking ? 'Thinking…' : speaking >= 0 ? 'Tap to reply' : 'Tap and talk';
+function orbSay() { const t = $('#orbSay'); if (t) t.textContent = orbWords(); }
+function sayButtons() { document.querySelectorAll('[data-act="say"]').forEach((b) => { b.textContent = +b.dataset.i === speaking ? 'Stop' : 'Read aloud'; }); $('.orb')?.classList.toggle('speaking', speaking >= 0); orbSay(); }
+async function chatSend(message, spoken) {
+  if (!message || S.thinking) return;
+  hush(); S.chat.push({ role: 'user', content: message }); S.thinking = true; const box = $('#chatIn'); if (box) box.value = ''; render();
+  try { const j = await fn('chat', { message, thread_id: S.thread }); S.thread = j.thread_id; S.chat.push({ role: 'assistant', content: j.reply }); await loadThreads(); }
+  catch (e) { S.chat.pop(); S.thinking = false; render(); const t = $('#chatIn'); if (t) t.value = message; throw e; }
+  S.thinking = false; render();
+  if (spoken && S.tab === 'ai' && !document.hidden) say(S.chat.length - 1);
+}
+
+/* ---------- the loop: everyone in the family, lit up when they've been on this week ---------- */
+const HUES = ['#ff7a59', '#f25fa8', '#a77bff', '#5aa9ff', '#36cfc0', '#ffc24b', '#8bd450', '#ff9d6e'];
+const inLoop = (m) => m.id === S.me.id || Date.now() - new Date(m.last_seen) < 7 * DAY;
+function familyLoop() {
+  const all = [...S.members].sort((a, b) => (a.created_at < b.created_at ? -1 : 1)).slice(0, 12), n = all.length; if (n < 2) return '';
+  const on = all.filter(inLoop).length, p = all.find((m) => m.id === S.person);
+  const nodes = all.map((m, i) => {
+    const a = (i / n) * 2 * Math.PI - Math.PI / 2;
+    return `<button class="node ${inLoop(m) ? 'lit' : ''}" style="left:${50 + 41 * Math.cos(a)}%;top:${50 + 41 * Math.sin(a)}%;--hue:${HUES[i % HUES.length]}" data-act="person" data-id="${m.id}" aria-expanded="${S.person === m.id}" aria-label="${esc(m.id === S.me.id ? 'You' : m.name)}, ${inLoop(m) ? 'in the loop this week' : 'not been on this week'}">${esc([...m.name][0].toUpperCase())}</button>`;
+  }).join('');
+  const left = 100 * on / n;
+  return `<div class="box loop"><div class="ring ${on === n ? 'closed' : ''}"><svg viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ff7a59"/><stop offset=".55" stop-color="#f25fa8"/><stop offset="1" stop-color="#8a5bff"/></linearGradient></defs><circle cx="50" cy="50" r="41" class="off"/><circle cx="50" cy="50" r="41" class="on" pathLength="100" stroke-dasharray="${left} 100" transform="rotate(-90 50 50)"/></svg>
+    <div class="mid"><b>${on} of ${n}</b><span>${on === n ? 'The loop is complete' : 'in the loop this week'}</span></div>${nodes}</div>${p ? personCard(p) : ''}</div>`;
+}
+function personCard(m) {
+  const likes = Object.entries(m.interests || {}), love = likes.filter(([, v]) => v === 'love').map(([k]) => k).slice(0, 4), self = m.id === S.me.id;
+  const win = S.posts.find((p) => p.from_member === m.id && p.kind === 'win');
+  return `<div class="item" id="person"><div class="row between"><h3>${esc(self ? 'You' : m.name)}</h3><button class="btn ghost sm" data-act="person" data-id="${m.id}">Close</button></div>
+   <p class="muted" style="margin:4px 0">${love.length ? 'Loves ' + esc(love.join(', ').toLowerCase()) : self ? 'Pick what you like so your challenges suit you.' : 'Hasn\'t picked what they like yet.'}</p>
+   ${win ? `<p style="margin:6px 0">Latest win: ${esc(win.text.slice(0, 120))}</p>` : ''}
+   <div class="row" style="margin-top:8px">${self ? '<button class="btn acc" data-go="me/likes">What I\'m into</button>' : `<button class="btn acc" data-act="together" data-id="${m.id}">Ideas for us two</button>${isParent() ? `<button class="btn ghost" data-go="set/${m.id}">Set a challenge</button>` : ''}`}</div></div>`;
+}
+/* A little cheer when something's finished. */
+function celebrate() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  navigator.vibrate?.(40);
+  const d = document.createElement('div'); d.className = 'burst'; d.setAttribute('aria-hidden', 'true');
+  d.innerHTML = [...Array(18).keys()].map((i) => `<i style="--a:${i * 20}deg;--d:${90 + (i % 3) * 45}px;background:${HUES[i % HUES.length]}"></i>`).join('');
+  document.body.append(d); setTimeout(() => d.remove(), 1200);
 }
 function vCoach() {
   const open = S.challenges.filter((c) => c.status === 'open'), done = S.challenges.filter((c) => c.status === 'done').slice(0, 10);
   if (S.members.length < 2) return `<div class="box"><h2>Challenges</h2><p>Add someone to your family first, then you can set them a challenge.</p><button class="btn acc" data-go="family/addOne">Add your family</button></div>`;
   return `<div class="box"><h2>Tell the coach</h2>
    <p class="muted">Say what's on your mind about the family. The AI suggests challenges sized to each person's age and interests. Nothing goes out until you send it.</p>
-   <textarea id="coachIn" placeholder="e.g. The boys are on the Xbox all weekend. I want them outdoors, and one of them learning to handle money."></textarea>
+   <div class="askrow"><textarea id="coachIn" placeholder="e.g. The boys are on the Xbox all weekend. I want them outdoors, and one of them learning to handle money."></textarea>${mic('coachIn')}</div>
    <div class="row" style="margin-top:8px"><button class="btn acc" data-act="coach">Suggest challenges</button><button class="btn" data-act="stretch">Stretch everyone</button></div>
    <p class="muted" style="margin:8px 0 0">“Stretch everyone” needs no typing: it uses what each person loves, what they're curious about and what they've been finishing, then nudges them one step further.</p>
    <div class="list">${S.drafts.map((d, i) => `<div class="item"><div class="row between"><b>${esc(M(d.to).name)}</b><span class="row">${lvTag(d.level)}<span class="pts">${d.pts} pts</span></span></div>
@@ -478,7 +545,7 @@ function vCoach() {
 function vBuild() {
   const pl = S.plan;
   return `<div class="box" id="projects"><h2>Family project</h2><p class="muted">A bigger project with a role for everyone, and AI as a teammate on each step.</p>
-   <textarea id="projIn" placeholder="e.g. Make and sell Christmas gift bags from clearance finds"></textarea>
+   <div class="askrow"><textarea id="projIn" placeholder="e.g. Make and sell Christmas gift bags from clearance finds"></textarea>${mic('projIn')}</div>
    <div class="row" style="margin-top:8px"><button class="btn acc" data-act="plan">Plan it with AI</button></div>
    ${pl ? `<div class="item" style="margin-top:10px"><h3>${esc(pl.title)}</h3><p style="margin:6px 0">${esc(pl.goal)}</p><ul>${(pl.roles || []).map((r) => `<li><b>${esc(M(r.member).name)}:</b> ${esc(r.role)}</li>`).join('')}</ul>
      <div class="row"><button class="btn" data-act="saveplan">Start this project</button><button class="btn ghost" data-act="binplan">Bin it</button></div></div>` : ''}</div>
@@ -509,7 +576,7 @@ function vToday() {
   const projs = S.projects.filter((p) => p.status !== 'done' && (p.roles || []).some((r) => r.member === S.me.id));
   const gone = sorted(), news = S.replies.filter((x) => x.author !== S.me.id && new Date(x.created_at) > Date.now() - 7 * DAY && !gone.includes(x.id) && S.posts.some((p) => p.id === x.post_id && p.from_member === S.me.id))
     .map((x) => ({ go: `post/${x.post_id}`, seen: x.id, tone: 'win', title: `${M(x.author).name} replied to you`, text: x.text.slice(0, 110) }));
-  return `${startCard()}${askBox()}${news.length ? `<div class="box"><h2>New for you</h2><div class="list">${news.map(goRow).join('')}</div></div>` : ''}
+  return `${startCard()}${familyLoop()}${askBox()}${news.length ? `<div class="box"><h2>New for you</h2><div class="list">${news.map(goRow).join('')}</div></div>` : ''}
    <div class="box"><div class="row between"><h2>${little() ? 'Your jobs' : 'Your challenges'}</h2><span class="pts" style="font-size:22px">${ptsOf(S.me.id)} pts</span></div>
    ${little() ? '<p class="muted">Ask a grown-up to help you tick them off.</p>' : ''}
    <div class="list">${open.map((c) => challengeCard(c, true)).join('') || '<p class="muted">Nothing new right now. Tell the family something on the Wall.</p>'}</div></div>
@@ -520,23 +587,24 @@ function vToday() {
 function vAI() {
   const w = S.whatif;
   return `${!isParent() ? `<p class="notice">${esc(parentNames())} can see your AI chats. That's so they can help, not to spy.</p>` : ''}
+   <div class="box talkbox"><div class="row between"><h2>Ask AI</h2>${S.chat.length ? '<button class="btn ghost sm" data-act="newchat">New chat</button>' : ''}</div>
+    ${S.threads.length && !S.thread && !S.chat.length ? `<div class="chips">${S.threads.slice(0, 5).map((t) => `<button class="chip" data-act="openthread" data-id="${t.id}">${esc(t.title.slice(0, 30))}</button>`).join('')}</div>` : ''}
+    <div class="chat" aria-live="polite">${S.chat.map((x, i) => `<div class="bubble ${x.role}">${esc(x.content.replace(/\*\*/g, ''))}${x.role === 'assistant' && window.speechSynthesis ? `<button class="saybtn" data-act="say" data-i="${i}">${i === speaking ? 'Stop' : 'Read aloud'}</button>` : ''}</div>`).join('') || `<p class="muted">Ask for help with a problem, a plan, homework you're stuck on, or an idea. It'll help you work it out rather than doing it for you.</p>`}${S.thinking ? '<div class="bubble assistant dots" aria-label="Thinking"><i></i><i></i><i></i></div>' : ''}<span id="chatEnd"></span></div>
+    ${Speech ? `<button class="orb ${hearing ? 'on' : ''} ${S.thinking ? 'thinking' : ''} ${S.chat.length ? 'small' : ''}" data-act="talk" data-for="chatIn" aria-labelledby="orbSay" ${S.thinking ? 'disabled' : ''}>${MIC}</button><p id="orbSay" class="orbsay">${orbWords()}</p>` : '<p class="muted">To talk instead of typing, use the microphone on your keyboard.</p>'}
+    <div class="askrow"><textarea id="chatIn" rows="1" maxlength="1500" aria-label="Your question" placeholder="${Speech ? 'Or type it here' : 'Type your question'}"></textarea><button class="btn acc" data-act="send" ${S.thinking ? 'disabled' : ''}>Send</button></div>
+    ${S.thread && S.chat.length >= 2 ? `<button class="btn ghost sm" style="margin-top:10px" data-act="story">Make a “How we did it” card</button>` : ''}</div>
    <div class="box"><h2>What if…?</h2><p class="muted">Got a wild idea? See how it could actually happen.</p>
-    <textarea id="wiIn" placeholder="e.g. What if I started my own YouTube channel about football skills?"></textarea>
+    <div class="askrow"><textarea id="wiIn" rows="2" maxlength="800" aria-label="Your wild idea" placeholder="e.g. What if I started my own YouTube channel about football skills?"></textarea>${mic('wiIn')}</div>
     <div class="row" style="margin-top:8px"><button class="btn acc" data-act="whatif">Show me how</button></div>
-    ${w ? `<div class="item" style="margin-top:10px"><h3>${esc(w.title)}</h3><ol class="steps">${(w.steps || []).map((x) => `<li><b>${esc(x.title)}</b> — ${esc(x.how)}</li>`).join('')}</ol>
-      <p><b>Today:</b> ${esc(w.first_step)}</p><div class="row"><button class="btn" data-act="sharewi">Share with the family</button><button class="btn ghost" data-act="binwi">Clear</button></div></div>` : ''}</div>
-   <div class="box"><div class="row between"><h2>Ask AI</h2><button class="btn ghost sm" data-act="newchat">New chat</button></div>
-    ${S.threads.length && !S.thread ? `<div class="chips">${S.threads.slice(0, 8).map((t) => `<button class="chip" data-act="openthread" data-id="${t.id}">${esc(t.title.slice(0, 30))}</button>`).join('')}</div>` : ''}
-    <div class="chat">${S.chat.map((x) => `<div class="bubble ${x.role}">${esc(x.content)}</div>`).join('') || `<p class="muted">Ask for help with a problem, a plan, homework you're stuck on, or an idea. It'll help you work it out rather than doing it for you.</p>`}<span id="chatEnd"></span></div>
-    <textarea id="chatIn" placeholder="Type your question…" style="min-height:60px"></textarea>
-    <div class="row" style="margin-top:8px"><button class="btn acc" data-act="send">Send</button>${S.thread && S.chat.length >= 2 ? `<button class="btn ghost" data-act="story">Make a “How we did it” card</button>` : ''}</div></div>`;
+    ${w ? `<div class="item" style="margin-top:10px"><h3>${esc(w.title)}</h3><ol class="steps">${(w.steps || []).map((x) => `<li><b>${esc(x.title)}</b>: ${esc(x.how)}</li>`).join('')}</ol>
+      <p><b>Today:</b> ${esc(w.first_step)}</p><div class="row"><button class="btn" data-act="sharewi">Share with the family</button><button class="btn ghost" data-act="binwi">Clear</button></div></div>` : ''}</div>`;
 }
 function vWall() {
   const seen = S.posts.filter((p) => p.kind !== 'answer' || p.id === S.openPost), waits = (p) => p.kind === 'problem' && p.from_member !== S.me.id && !S.replies.some((x) => x.post_id === p.id && x.author !== p.from_member);
   const list = [...seen].sort((a, b) => waits(b) - waits(a)), at = Math.max(20, list.findIndex((p) => p.id === S.openPost) + 1);
   return `<div class="box"><h2>${little() ? 'Tell the family' : 'Share something'}</h2>
    <div class="row" role="radiogroup" aria-label="What is it?">${['win', 'idea', 'problem'].map((k, i) => `<label class="tag ${k} pick"><input type="radio" name="kind" value="${k}" ${i === 0 ? 'checked' : ''}>${KIND[k]}</label>`).join('')}</div>
-   <textarea id="postIn" style="margin-top:10px" maxlength="2000" aria-label="What's going on?" placeholder="What's going on?"></textarea>
+   <div class="askrow"><textarea id="postIn" rows="2" maxlength="2000" aria-label="What's going on?" placeholder="What's going on?"></textarea>${mic('postIn')}</div>
    <label class="f" for="shareSel">Who can see it</label>
    <select id="shareSel"><option value="parents">${isParent() ? 'Just parents' : esc(parentNames())}</option><option value="family" ${isParent() ? 'selected' : ''}>The whole family</option><option value="private">Just me (a note to myself)</option></select>
    <div class="row" style="margin-top:8px"><button class="btn acc" data-act="post">Share</button></div></div>
@@ -560,6 +628,7 @@ function vMe() {
     <p class="muted" style="margin:0 0 6px">You'll hear when someone sets you something, replies, or shares a win. At most one friendly reminder a day. Anything in your quiet time waits until it ends.</p><div class="row"><span>Quiet from</span><select id="qS" style="width:auto">${[...Array(24).keys()].map((h) => `<option value="${h}" ${h === (S.me.quiet_start ?? 21) ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select>
      <span>to</span><select id="qE" style="width:auto">${[...Array(24).keys()].map((h) => `<option value="${h}" ${h === (S.me.quiet_end ?? 7) ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select></div>
     <div class="row" style="margin-top:10px">${st === 'ask' ? '<button class="btn acc" data-act="pushon">Turn on for this phone</button>' : ''}<button class="btn" data-act="savenotif">Save</button><button class="btn ghost" data-act="pushtest">Send me a test</button></div></div>
+   <div class="box"><h2>Look</h2><div class="chips">${[['dark', 'Dark'], ['light', 'Light'], ['auto', 'Match my phone']].map(([v, t]) => `<button class="chip ${(lsGet('loop.look') || 'dark') === v ? 'love' : ''}" data-act="look" data-v="${v}" aria-pressed="${(lsGet('loop.look') || 'dark') === v}">${t}</button>`).join('')}</div></div>
    <div class="box"><h2>Change my password or PIN</h2><input id="newPw" type="password" autocomplete="new-password" placeholder="6+ characters"><button class="btn" style="margin-top:8px" data-act="mypw">Save</button></div>
    <div class="box"><button class="btn ghost" data-act="signout">Sign out</button><p class="muted">${standalone() ? '' : 'To add The Loop to your home screen: on iPhone tap Share then “Add to Home Screen”; on Android tap ⋮ then “Add to Home screen”.'}</p></div>`;
 }
@@ -579,7 +648,7 @@ const val = (sel) => ($(sel)?.value || '').trim();
 const actions = {
   async done(b) { const c = S.challenges.find((x) => x.id === b.dataset.id); const note = $(`[data-note="${c.id}"]`)?.value.trim() || null;
     const { error } = await sb.from('challenges').update({ status: 'done', note, done_at: new Date().toISOString() }).eq('id', c.id);
-    if (error) throw error; notify('done', c.id); toast(`+${c.pts} points!`); await refresh(); },
+    if (error) throw error; notify('done', c.id); celebrate(); toast(`+${c.pts} points!`); await refresh(); },
   answer() { const text = val('#qIn'); if (!text) return toast('Write your answer first'); S.pick = { text, question: todaysQuestion(), who: new Set() }; $('#qIn').value = ''; render(true); },
   pickwho(b) { const p = S.posts.find((x) => x.id === b.dataset.id); S.pick = { id: p.id, text: p.text, who: new Set(others().filter((m) => p.share === 'family' || (p.share === 'parents' && m.role === 'parent') || (p.seen_by || []).includes(m.id)).map((m) => m.id)) }; render(true); },
   pickall() { S.pick.who = new Set(S.pick.who.size === others().length ? [] : others().map((m) => m.id)); render(); },
@@ -637,13 +706,14 @@ const actions = {
   binwi() { S.whatif = null; render(); },
   async sharewi() { const w = S.whatif; const text = `${w.idea}\n\nHow it could work:\n${(w.steps || []).map((x, i) => `${i + 1}. ${x.title}: ${x.how}`).join('\n')}\n\nFirst step today: ${w.first_step}`;
     const { error } = await sb.from('posts').insert({ kind: 'whatif', text: text.slice(0, 2000), share: 'family' }); if (error) throw error; S.whatif = null; toast('Shared on the wall'); await refresh(); },
-  newchat() { S.thread = null; S.chat = []; render(); },
+  newchat() { hush(); S.thread = null; S.chat = []; render(); },
   async openthread(b) { await openThread(b.dataset.id); },
-  async send() { const message = val('#chatIn'); if (!message) return;
-    S.chat.push({ role: 'user', content: message }); render();
-    try { const j = await fn('chat', { message, thread_id: S.thread }); S.thread = j.thread_id; S.chat.push({ role: 'assistant', content: j.reply }); await loadThreads(); }
-    catch (e) { S.chat.pop(); render(); $('#chatIn').value = message; throw e; }
-    render(); },
+  async send() { await chatSend(val('#chatIn')); },
+  say(b) { say(+b.dataset.i); },
+  person(b) { S.person = S.person === b.dataset.id ? null : b.dataset.id; render(true); document.querySelector(`.node[data-id="${b.dataset.id}"]`)?.focus({ preventScroll: true }); },
+  together(b) { const m = M(b.dataset.id), love = Object.entries(m.interests || {}).filter(([, v]) => v === 'love').map(([k]) => k.toLowerCase()).slice(0, 4);
+    S.person = null; S.thread = null; S.chat = []; go('ai'); const t = $('#chatIn'); t.value = `Give me three things ${m.name} and I could do together this week.${love.length ? ` ${m.name} loves ${love.join(', ')}.` : ''}`; t.focus(); },
+  look(b) { lsSet('loop.look', b.dataset.v); setLook(); render(true); },
   async story() { const j = await fn('story', { thread_id: S.thread });
     const { error } = await sb.from('stories').insert({ title: String(j.title).slice(0, 120), steps: (j.steps || []).slice(0, 8), result: String(j.result || '').slice(0, 1000) });
     if (error) throw error; toast('Posted to the wall'); S.tab = 'wall'; await refresh(); },
@@ -720,4 +790,5 @@ document.addEventListener('change', (e) => {
   const b = e.target.closest('input[data-act="role"]'); if (b) busy(null, () => actions.role(b));
 });
 
+setLook();
 start();
