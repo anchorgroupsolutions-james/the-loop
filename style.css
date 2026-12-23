@@ -84,3 +84,4 @@ details summary{cursor:pointer;font-weight:700}
 .first .gorow{color:var(--ink)}
 .first .next{background:#d63c19;border-color:#d63c19}.first .next button,.first .next .gomain span{color:#fff}
 .first .next .gomain{padding:16px 44px 16px 16px;position:relative}.first .next b{font-size:20px}.first .next .gomain::after{content:"›";position:absolute;right:16px;top:50%;transform:translateY(-54%);font-size:34px}
+.pickrow{min-height:48px;gap:12px;flex-wrap:nowrap}.pickrow input{width:24px;height:24px;flex:none}.picker{margin-top:10px}
