@@ -76,3 +76,11 @@ details summary{cursor:pointer;font-weight:700}
 .bell{text-align:center}.bell svg{width:52px;height:52px;color:var(--acc)}.bell p{margin:0 0 14px}
 .stepdone{padding:8px 14px;color:var(--soft)}.stepdone::before{content:"✓";color:var(--ok);font-weight:700;margin-right:10px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+/* Get started: the boldest thing on Home until it's finished */
+.first{background:light-dark(#241f45,#3b3370);color:#fff;border:0;padding:20px 16px}
+.first h2{font-size:28px;margin:0}.first p{margin:8px 0}.first .btn.ghost{color:#fff;border-color:#ffffff66}
+.first .bar{height:10px;border-radius:9px;background:#ffffff33;overflow:hidden}.first .bar i{display:block;height:100%;border-radius:9px;background:#5fd3a0}
+.first .stepdone{color:#ffffffcc}.first .stepdone::before{color:#5fd3a0}
+.first .gorow{color:var(--ink)}
+.first .next{background:#d63c19;border-color:#d63c19}.first .next button,.first .next .gomain span{color:#fff}
+.first .next .gomain{padding:16px 44px 16px 16px;position:relative}.first .next b{font-size:20px}.first .next .gomain::after{content:"›";position:absolute;right:16px;top:50%;transform:translateY(-54%);font-size:34px}

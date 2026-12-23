@@ -93,9 +93,15 @@ function startCard() {
   if (installer) steps.push({ done: false, title: 'Put The Loop on your home screen', text: 'So it opens like any other app.', act: 'install' });
   const left = steps.filter((x) => !x.done);
   if (!left.length || snoozed('steps')) return '';
-  return `<div class="box start"><div class="row between"><h2>Get started</h2><button class="btn ghost sm" data-act="snooze" data-k="steps">Later</button></div>
-   <p class="muted">${steps.length - left.length} of ${steps.length} done</p>
-   <div class="list">${steps.map((x) => x.done ? `<div class="stepdone">${x.title}<span class="sr"> (done)</span></div>` : `<div class="gorow">${x.go || x.act ? `<button class="gomain" ${x.go ? `data-go="${x.go}"` : `data-act="${x.act}"`}><b>${x.title}</b><span>${esc(x.text)}</span></button>` : `<div class="gomain"><b>${x.title}</b><span>${esc(x.text)}</span></div>`}</div>`).join('')}</div></div>`;
+  const next = left.find((x) => x.go || x.act), done = steps.length - left.length;
+  const row = (x) => {
+    if (x.done) return `<div class="stepdone">${x.title}<span class="sr"> (done)</span></div>`;
+    const words = `<b>${x.title}</b><span>${esc(x.text)}</span>`, to = x.go ? `data-go="${x.go}"` : `data-act="${x.act}"`;
+    return `<div class="gorow ${x === next ? 'next' : ''}">${x.go || x.act ? `<button class="gomain" ${to}>${words}</button>` : `<div class="gomain">${words}</div>`}</div>`;
+  };
+  return `<div class="box start first"><div class="row between"><h2>Get started</h2><button class="btn ghost sm" data-act="snooze" data-k="steps">Later</button></div>
+   <p>${done ? `${done} of ${steps.length} done. ` : ''}${next ? 'Tap the orange one next.' : ''}</p><div class="bar" aria-hidden="true"><i style="width:${Math.max(6, done / steps.length * 100)}%"></i></div>
+   <div class="list">${steps.map(row).join('')}</div></div>`;
 }
 const notify = (event, id) => { if (id) fn('notify', { event, id }, 'loop-notify').catch(() => {}); };
 
@@ -353,7 +359,7 @@ function vDigest() {
   const fam = S.members.filter((m) => m.id !== S.me.id), max = Math.max(40, ...fam.map((m) => ptsOf(m.id)));
   const { need, quiet, good } = homeItems(), off = S.status ? fam.filter((m) => !S.status.on.includes(m.id)) : [];
   if (off.length) quiet.unshift({ go: 'family', title: `${off.length} of your family won't get notifications yet`, text: off.map((m) => m.name).join(', ') });
-  return `${askBox()}${startCard()}${fam.length ? `<div class="box"><h2>${need.length ? `${need.length} thing${need.length > 1 ? 's' : ''} for you` : 'Nothing needs you'}</h2>
+  return `${startCard()}${askBox()}${fam.length ? `<div class="box"><h2>${need.length ? `${need.length} thing${need.length > 1 ? 's' : ''} for you` : 'Nothing needs you'}</h2>
    ${need.length ? `<div class="list">${need.slice(0, 5).map(goRow).join('')}</div>${fold(`${need.length - 5} more`, need.slice(5))}` : '<p style="margin:0">You\'re all caught up.</p>'}
    ${fold(`Good news this week (${good.length})`, good)}${fold(`Could do with a nudge (${quiet.length})`, quiet)}</div>` : ''}
    ${questionCard()}
@@ -484,7 +490,7 @@ function vToday() {
   const projs = S.projects.filter((p) => p.status !== 'done' && (p.roles || []).some((r) => r.member === S.me.id));
   const gone = sorted(), news = S.replies.filter((x) => x.author !== S.me.id && new Date(x.created_at) > Date.now() - 7 * DAY && !gone.includes(x.id) && S.posts.some((p) => p.id === x.post_id && p.from_member === S.me.id))
     .map((x) => ({ go: `post/${x.post_id}`, seen: x.id, tone: 'win', title: `${M(x.author).name} replied to you`, text: x.text.slice(0, 110) }));
-  return `${askBox()}${startCard()}${news.length ? `<div class="box"><h2>New for you</h2><div class="list">${news.map(goRow).join('')}</div></div>` : ''}
+  return `${startCard()}${askBox()}${news.length ? `<div class="box"><h2>New for you</h2><div class="list">${news.map(goRow).join('')}</div></div>` : ''}
    <div class="box"><div class="row between"><h2>${little() ? 'Your jobs' : 'Your challenges'}</h2><span class="pts" style="font-size:22px">${ptsOf(S.me.id)} pts</span></div>
    ${little() ? '<p class="muted">Ask a grown-up to help you tick them off.</p>' : ''}
    <div class="list">${open.map((c) => challengeCard(c, true)).join('') || '<p class="muted">Nothing new right now. Tell the family something on the Wall.</p>'}</div></div>
