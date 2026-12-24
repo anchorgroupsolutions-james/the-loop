@@ -183,6 +183,8 @@ async function load() {
     sb.from('stories').select('*').order('created_at', { ascending: false }).limit(100),
     sb.from('projects').select('*').order('created_at', { ascending: false }).limit(50),
   ]);
+  const fs = await sb.from('family_stories').select('*').order('created_at', { ascending: false }).limit(1);
+  if (!fs.error) S.famStory = fs.data?.[0] || null;
   // With no signal these come back as errors, not exceptions. Keep what's on screen.
   const bad = [mem, ch, po, re, st, pr].find((x) => x.error); if (bad) throw bad.error;
   S.members = mem.data || []; S.me = S.members.find((m) => m.id === uid) || null;
@@ -221,6 +223,7 @@ function go(where) {
   if (place === 'post' && id) { S.tab = 'wall'; S.openPost = id; S.focus = `post-${id}`; }
   else if ((place === 'today' || place === 'done') && id) { S.tab = isParent() ? 'challenges' : 'home'; S.focus = `ch-${id}`; }
   else if (place === 'set' && id && isParent()) { S.tab = 'challenges'; S.setFor = id; S.focus = 'setOne'; }
+  else if (place === 'story') { S.tab = 'home'; S.focus = 'famstory'; }
   else if (place === 'question') { lsSet('loop.sawq.' + S.me.id, '1'); S.tab = 'home'; S.focus = 'question'; }
   else if (place) { S.tab = ALIAS[place] || place; if (id) S.focus = id; else if (place === 'build') S.focus = 'projects'; }
   if (S.tab === 'ai') loadThreads().then(() => render(true));
@@ -272,7 +275,7 @@ function render(keep) {
   const t = tabs(), views = { home: isParent() ? vDigest : vToday, challenges: vCoach, wall: vWall, ai: vAI, family: vFamily, me: vMe };
   if (!(S.tab === 'me' || t.some((x) => x[0] === S.tab))) S.tab = 'home';
   const cur = S.tab, moved = cur !== S.shown; S.shown = cur;
-  if (cur !== 'ai') hush();
+  if (moved) hush();
   app.innerHTML = `<header class="top"><div class="row"><div><h1>The Loop</h1><small>Hi ${esc(S.me.name)}${isParent() ? '' : ` · ${ptsOf(S.me.id)} pts`}</small></div>${isParent() ? `<button class="mebtn" data-tab="me" ${cur === 'me' ? 'aria-current="page"' : ''}>${icon('me')}Me</button>` : ''}</div></header>
    <main class="wrap ${big() ? 'big' : ''} ${moved ? 'enter' : ''}">${views[cur]()}</main>
    <nav class="tabs">${t.map(([id, lab, ic]) => `<button data-tab="${id}" class="t-${id}" ${id === cur ? 'aria-current="page"' : ''}>${icon(ic)}${lab}</button>`).join('')}</nav>`;
@@ -382,9 +385,10 @@ function vDigest() {
   const fam = S.members.filter((m) => m.id !== S.me.id), max = Math.max(40, ...fam.map((m) => ptsOf(m.id)));
   const { need, quiet, good } = homeItems(), off = S.status ? fam.filter((m) => !S.status.on.includes(m.id)) : [];
   if (off.length) quiet.unshift({ go: 'family', title: `${off.length} of your family won't get notifications yet`, text: off.map((m) => m.name).join(', ') });
-  return `${startCard()}${familyLoop()}${askBox()}${fam.length ? `<div class="box"><h2>${need.length ? `${need.length} thing${need.length > 1 ? 's' : ''} for you` : 'Nothing needs you'}</h2>
+  return `${startCard()}${freshStory() ? storyWeek() : ''}${familyLoop()}${askBox()}${fam.length ? `<div class="box"><h2>${need.length ? `${need.length} thing${need.length > 1 ? 's' : ''} for you` : 'Nothing needs you'}</h2>
    ${need.length ? `<div class="list">${need.slice(0, 5).map(goRow).join('')}</div>${fold(`${need.length - 5} more`, need.slice(5))}` : '<p style="margin:0">You\'re all caught up.</p>'}
    ${fold(`Good news this week (${good.length})`, good)}${fold(`Could do with a nudge (${quiet.length})`, quiet)}</div>` : ''}
+   ${freshStory() ? '' : storyWeek()}
    ${questionCard()}
    ${fam.length ? `<div class="box"><h2>Points board</h2>${fam.map((m) => `<div class="bar"><span>${esc(m.name)}</span><div class="track"><div class="fill" style="width:${(ptsOf(m.id) / max) * 100}%"></div></div><span class="pts">${ptsOf(m.id)}</span></div>`).join('')}
    <div class="row" style="margin-top:12px"><button class="btn ghost" data-act="starters">Give me conversation starters</button></div><div id="startOut"></div></div>` : ''}`;
@@ -469,19 +473,21 @@ function talk(b) {
   try { r.start(); } catch { hearing = null; b.classList.remove('on'); orbSay(); typeInstead('Talking isn\'t working on this phone. Use the mic on your keyboard.'); }
 }
 /* Reading answers aloud. */
-let speaking = -1;
-function hush() { if (speaking < 0) return; speaking = -1; speechSynthesis.cancel(); sayButtons(); }
-function say(i) {
-  if (!window.speechSynthesis || !S.chat[i]) return;
-  if (speaking === i) return hush();
-  hush();
-  const u = new SpeechSynthesisUtterance(S.chat[i].content.replace(/[*_#`>]/g, '')); u.lang = 'en-GB'; speaking = i;
-  u.onend = u.onerror = () => { if (speaking === i) { speaking = -1; sayButtons(); } };
-  speechSynthesis.speak(u); sayButtons();
+let speaking = null;
+function hush() { if (speaking === null) return; speaking = null; speechSynthesis.cancel(); sayButtons(); }
+/* key is a chat bubble's number, or "story". */
+function say(key) {
+  const text = key === 'story' ? S.famStory?.text : S.chat[key]?.content;
+  if (!window.speechSynthesis || !text) return;
+  if (speaking === key) return hush();
+  hush(); speaking = key;
+  const parts = text.replace(/[*_#`>]/g, '').match(/[^.!?]+[.!?]*\s*/g) || [text]; // sentence by sentence, as some phones cut long speech off
+  parts.forEach((t, i) => { const u = new SpeechSynthesisUtterance(t); u.lang = 'en-GB'; const end = () => { if (speaking === key && i === parts.length - 1) { speaking = null; sayButtons(); } }; u.onend = end; u.onerror = end; speechSynthesis.speak(u); });
+  sayButtons();
 }
-const orbWords = () => hearing ? 'Listening. Tap when you\'re done' : S.thinking ? 'Thinking…' : speaking >= 0 ? 'Tap to reply' : 'Tap and talk';
+const orbWords = () => hearing ? 'Listening. Tap when you\'re done' : S.thinking ? 'Thinking…' : typeof speaking === 'number' ? 'Tap to reply' : 'Tap and talk';
 function orbSay() { const t = $('#orbSay'); if (t) t.textContent = orbWords(); }
-function sayButtons() { document.querySelectorAll('[data-act="say"]').forEach((b) => { b.textContent = +b.dataset.i === speaking ? 'Stop' : 'Read aloud'; }); $('.orb')?.classList.toggle('speaking', speaking >= 0); orbSay(); }
+function sayButtons() { document.querySelectorAll('[data-act="say"]').forEach((b) => { b.textContent = b.dataset.i === String(speaking) ? 'Stop' : b.dataset.i === 'story' ? 'Play the story' : 'Read aloud'; }); $('.orb')?.classList.toggle('speaking', typeof speaking === 'number'); orbSay(); }
 async function chatSend(message, spoken) {
   if (!message || S.thinking) return;
   hush(); S.chat.push({ role: 'user', content: message }); S.thinking = true; const box = $('#chatIn'); if (box) box.value = ''; render();
@@ -504,6 +510,15 @@ function familyLoop() {
   const left = 100 * on / n;
   return `<div class="box loop"><div class="ring ${on === n ? 'closed' : ''}"><svg viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ff7a59"/><stop offset=".55" stop-color="#f25fa8"/><stop offset="1" stop-color="#8a5bff"/></linearGradient></defs><circle cx="50" cy="50" r="41" class="off"/><circle cx="50" cy="50" r="41" class="on" pathLength="100" stroke-dasharray="${left} 100" transform="rotate(-90 50 50)"/></svg>
     <div class="mid"><b>${on} of ${n}</b><span>${on === n ? 'The loop is complete' : 'in the loop this week'}</span></div>${nodes}</div>${p ? personCard(p) : ''}</div>`;
+}
+const freshStory = () => S.famStory && Date.now() - new Date(S.famStory.created_at) < 7 * DAY ? S.famStory : null;
+/* Sunday's recap of the week, made from what everyone could already see. */
+function storyWeek() {
+  const x = freshStory();
+  if (!x) return isParent() && S.members.length > 1 ? `<div class="box"><h2>Family story</h2><p class="muted">Every Sunday evening, a short recap of the week for everyone to hear. It uses wins and ideas shared with the whole family, and how many challenges people finished.</p><button class="btn ghost" data-act="makestory">Make one now</button></div>` : '';
+  return `<div class="box famstory" id="famstory"><h2>This week's family story</h2>
+   ${window.speechSynthesis ? `<button class="btn play" data-act="say" data-i="story">${speaking === 'story' ? 'Stop' : 'Play the story'}</button>` : ''}
+   <details ${window.speechSynthesis ? '' : 'open'}><summary>Read it</summary><p style="white-space:pre-wrap">${esc(x.text)}</p>${isParent() ? '<button class="btn ghost sm" data-act="delstoryweek">Remove for everyone</button>' : ''}</details></div>`;
 }
 function personCard(m) {
   const likes = Object.entries(m.interests || {}), love = likes.filter(([, v]) => v === 'love').map(([k]) => k).slice(0, 4), self = m.id === S.me.id;
@@ -576,7 +591,7 @@ function vToday() {
   const projs = S.projects.filter((p) => p.status !== 'done' && (p.roles || []).some((r) => r.member === S.me.id));
   const gone = sorted(), news = S.replies.filter((x) => x.author !== S.me.id && new Date(x.created_at) > Date.now() - 7 * DAY && !gone.includes(x.id) && S.posts.some((p) => p.id === x.post_id && p.from_member === S.me.id))
     .map((x) => ({ go: `post/${x.post_id}`, seen: x.id, tone: 'win', title: `${M(x.author).name} replied to you`, text: x.text.slice(0, 110) }));
-  return `${startCard()}${familyLoop()}${askBox()}${news.length ? `<div class="box"><h2>New for you</h2><div class="list">${news.map(goRow).join('')}</div></div>` : ''}
+  return `${startCard()}${freshStory() ? storyWeek() : ''}${familyLoop()}${askBox()}${news.length ? `<div class="box"><h2>New for you</h2><div class="list">${news.map(goRow).join('')}</div></div>` : ''}
    <div class="box"><div class="row between"><h2>${little() ? 'Your jobs' : 'Your challenges'}</h2><span class="pts" style="font-size:22px">${ptsOf(S.me.id)} pts</span></div>
    ${little() ? '<p class="muted">Ask a grown-up to help you tick them off.</p>' : ''}
    <div class="list">${open.map((c) => challengeCard(c, true)).join('') || '<p class="muted">Nothing new right now. Tell the family something on the Wall.</p>'}</div></div>
@@ -709,7 +724,9 @@ const actions = {
   newchat() { hush(); S.thread = null; S.chat = []; render(); },
   async openthread(b) { await openThread(b.dataset.id); },
   async send() { await chatSend(val('#chatIn')); },
-  say(b) { say(+b.dataset.i); },
+  say(b) { say(b.dataset.i === 'story' ? 'story' : +b.dataset.i); },
+  async makestory() { await fn('make', {}, 'loop-story'); await refresh(true); document.getElementById('famstory')?.scrollIntoView({ block: 'center' }); },
+  async delstoryweek(b) { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Tap again to remove'; return; } const { error } = await sb.from('family_stories').delete().eq('id', S.famStory.id); if (error) throw error; hush(); toast('Removed for everyone'); await refresh(true); },
   person(b) { S.person = S.person === b.dataset.id ? null : b.dataset.id; render(true); document.querySelector(`.node[data-id="${b.dataset.id}"]`)?.focus({ preventScroll: true }); },
   together(b) { const m = M(b.dataset.id), love = Object.entries(m.interests || {}).filter(([, v]) => v === 'love').map(([k]) => k.toLowerCase()).slice(0, 4);
     S.person = null; S.thread = null; S.chat = []; go('ai'); const t = $('#chatIn'); t.value = `Give me three things ${m.name} and I could do together this week.${love.length ? ` ${m.name} loves ${love.join(', ')}.` : ''}`; t.focus(); },
