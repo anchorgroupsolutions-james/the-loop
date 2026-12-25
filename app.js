@@ -451,7 +451,7 @@ async function askRun(x, words) {
     const { data, error } = await sb.from('posts').insert({ kind: x.kind, text: words, share: x.share }).select('id').single();
     if (error) throw error; notify('post', data.id); return 'Posted';
   }
-  if (x.type === 'plan_project') { S.plan = await fn('project_plan', { idea: words || x.text }); return 'Plan ready'; }
+  if (x.type === 'plan_project') { S.plan = await fn('project_plan', { idea: words || x.text }, 'loop-ai'); return 'Plan ready'; }
 }
 const askWords = (i) => $(`#askw${i}`)?.value.trim() ?? '';
 let hearing = null;
@@ -491,7 +491,7 @@ function sayButtons() { document.querySelectorAll('[data-act="say"]').forEach((b
 async function chatSend(message, spoken) {
   if (!message || S.thinking) return;
   hush(); S.chat.push({ role: 'user', content: message }); S.thinking = true; const box = $('#chatIn'); if (box) box.value = ''; render();
-  try { const j = await fn('chat', { message, thread_id: S.thread }); S.thread = j.thread_id; S.chat.push({ role: 'assistant', content: j.reply }); await loadThreads(); }
+  try { const j = await fn('chat', { message, thread_id: S.thread }, 'loop-ai'); S.thread = j.thread_id; S.chat.push({ role: 'assistant', content: j.reply }); await loadThreads(); }
   catch (e) { S.chat.pop(); S.thinking = false; render(); const t = $('#chatIn'); if (t) t.value = message; throw e; }
   S.thinking = false; render();
   if (spoken && S.tab === 'ai' && !document.hidden) say(S.chat.length - 1);
@@ -700,24 +700,24 @@ const actions = {
     const { data: np, error } = await sb.from('posts').insert({ kind, text, share: val('#shareSel') || 'parents' }).select('id').single(); if (error) throw error; notify('post', np.id); toast('Posted'); await refresh(); },
   async reply(b) { const ta = $(`[data-rt="${b.dataset.id}"]`), text = ta.value.trim(); if (!text) return;
     const { data: nr, error } = await sb.from('replies').insert({ post_id: b.dataset.id, text, with_ai: ta.dataset.ai === '1' }).select('id').single(); if (error) throw error; notify('reply', nr.id); S.openPost = null; ta.value = ''; ta.dataset.ai = ''; toast('Reply sent'); await refresh(true); },
-  async draft(b) { const ta = $(`[data-rt="${b.dataset.id}"]`); const j = await fn('draft_reply', { post_id: b.dataset.id }); ta.value = j.reply || ''; ta.dataset.ai = '1'; ta.focus(); },
-  async starters() { const j = await fn('starters'); $('#startOut').innerHTML = `<ul>${(j.starters || []).map((s) => `<li style="margin:6px 0"><b>${esc(s.who)}:</b> “${esc(s.line)}”</li>`).join('')}</ul>`; },
-  async coach() { const text = val('#coachIn'); if (!text) return toast('Type what\'s on your mind first'); const j = await fn('coach', { text }); addDrafts(j.challenges); },
-  async stretch() { const j = await fn('coach', { stretch: true }); addDrafts(j.challenges); },
+  async draft(b) { const ta = $(`[data-rt="${b.dataset.id}"]`); const j = await fn('draft_reply', { post_id: b.dataset.id }, 'loop-ai'); ta.value = j.reply || ''; ta.dataset.ai = '1'; ta.focus(); },
+  async starters() { const j = await fn('starters', {}, 'loop-ai'); $('#startOut').innerHTML = `<ul>${(j.starters || []).map((s) => `<li style="margin:6px 0"><b>${esc(s.who)}:</b> “${esc(s.line)}”</li>`).join('')}</ul>`; },
+  async coach() { const text = val('#coachIn'); if (!text) return toast('Type what\'s on your mind first'); const j = await fn('coach', { text }, 'loop-ai'); addDrafts(j.challenges); },
+  async stretch() { const j = await fn('coach', { stretch: true }, 'loop-ai'); addDrafts(j.challenges); },
   async senddraft(b) { await sendDraft(+b.dataset.i); S.drafts.splice(+b.dataset.i, 1); await refresh(); },
   async sendall() { for (let i = 0; i < S.drafts.length; i++) await sendDraft(i); S.drafts = []; toast('All sent'); await refresh(); },
   bindraft(b) { S.drafts.splice(+b.dataset.i, 1); render(); },
   async manual() { const title = val('#mTitle'); if (!title) return toast('Write the challenge first');
     const { data: nc, error } = await sb.from('challenges').insert({ to_member: val('#mTo'), title, level: val('#mLv'), pts: Math.max(0, Math.min(100, +val('#mPts') || 20)), from_label: S.me.name }).select('id').single();
     if (error) throw error; notify('challenge', nc.id); toast('Sent'); await refresh(); },
-  async plan() { const idea = val('#projIn'); if (!idea) return toast('Describe the project first'); S.plan = await fn('project_plan', { idea }); render(); },
+  async plan() { const idea = val('#projIn'); if (!idea) return toast('Describe the project first'); S.plan = await fn('project_plan', { idea }, 'loop-ai'); render(); },
   binplan() { S.plan = null; render(); },
   async saveplan() { const p = S.plan; const { data: npj, error } = await sb.from('projects').insert({ title: String(p.title).slice(0, 120), goal: String(p.goal || '').slice(0, 1000), roles: p.roles, status: 'doing' }).select('id').single(); if (error) throw error; notify('project', npj.id); S.plan = null; toast('Project started'); await refresh(); },
   async role(b) { const p = S.projects.find((x) => x.id === b.dataset.id); const roles = [...p.roles]; roles[+b.dataset.i] = { ...roles[+b.dataset.i], done: b.checked };
     const { error } = await sb.from('projects').update({ roles }).eq('id', p.id); if (error) throw error; await refresh(); },
   async pstatus(b) { await sb.from('projects').update({ status: b.dataset.s }).eq('id', b.dataset.id); await refresh(); },
   async delproj(b) { await sb.from('projects').delete().eq('id', b.dataset.id); await refresh(); },
-  async whatif() { const idea = val('#wiIn'); if (!idea) return toast('Type your idea first'); S.whatif = await fn('whatif', { idea }); S.whatif.idea = idea; render(); },
+  async whatif() { const idea = val('#wiIn'); if (!idea) return toast('Type your idea first'); S.whatif = await fn('whatif', { idea }, 'loop-ai'); S.whatif.idea = idea; render(); },
   binwi() { S.whatif = null; render(); },
   async sharewi() { const w = S.whatif; const text = `${w.idea}\n\nHow it could work:\n${(w.steps || []).map((x, i) => `${i + 1}. ${x.title}: ${x.how}`).join('\n')}\n\nFirst step today: ${w.first_step}`;
     const { error } = await sb.from('posts').insert({ kind: 'whatif', text: text.slice(0, 2000), share: 'family' }); if (error) throw error; S.whatif = null; toast('Shared on the wall'); await refresh(); },
@@ -731,7 +731,7 @@ const actions = {
   together(b) { const m = M(b.dataset.id), love = Object.entries(m.interests || {}).filter(([, v]) => v === 'love').map(([k]) => k.toLowerCase()).slice(0, 4);
     S.person = null; S.thread = null; S.chat = []; go('ai'); const t = $('#chatIn'); t.value = `Give me three things ${m.name} and I could do together this week.${love.length ? ` ${m.name} loves ${love.join(', ')}.` : ''}`; t.focus(); },
   look(b) { lsSet('loop.look', b.dataset.v); setLook(); render(true); },
-  async story() { const j = await fn('story', { thread_id: S.thread });
+  async story() { const j = await fn('story', { thread_id: S.thread }, 'loop-ai');
     const { error } = await sb.from('stories').insert({ title: String(j.title).slice(0, 120), steps: (j.steps || []).slice(0, 8), result: String(j.result || '').slice(0, 1000) });
     if (error) throw error; toast('Posted to the wall'); S.tab = 'wall'; await refresh(); },
   togglestory() { const f = $('#storyForm'); f.hidden = !f.hidden; },
